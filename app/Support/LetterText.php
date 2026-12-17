@@ -18,6 +18,8 @@ class LetterText
         '{address}' => 'Current address', '{today}' => "Today's date",
         '{joining_date_long}' => 'Joining date (22nd October 2026)', '{annual_ctc_figure}' => 'Annual CTC without ₹ (3,84,000)',
         '{ctc_in_words}' => 'Annual CTC as "Rupees … Only"',
+        '{monthly_ctc_figure}' => 'Monthly CTC without ₹ (69,200)', '{monthly_gross_figure}' => 'Monthly gross = monthly CTC less employer PF (66,200)',
+        '{monthly_net_figure}' => 'Monthly net = gross less professional tax (66,000)', '{professional_tax_figure}' => 'Professional tax a month (200)',
     ];
 
     /** Blocks HR can put on a line of their own. */
@@ -32,6 +34,11 @@ class LetterText
     {
         $user->loadMissing(['designation', 'department', 'location', 'businessUnit', 'reportingManager', 'latestSalaryHistory']);
         $date = fn ($v) => $v ? Carbon::parse($v)->format('d F Y') : '';
+        // Offer-letter figures, as HR writes them: monthly CTC = annual / 12; gross = CTC less employer PF; net = gross less professional tax.
+        $fig = fn ($v) => PeopleFormat::inr(round((float) $v), 0, false);
+        $monthlyCtc = $user->annual_ctc ? round((float) $user->annual_ctc / 12) : null;
+        $gross = $monthlyCtc !== null ? $monthlyCtc - round((float) $user->pf_employer) : null;
+        $pt = $user->professional_tax !== null ? round((float) $user->professional_tax) : null;
         $title = trim((string) $user->title);
 
         return [
@@ -58,6 +65,10 @@ class LetterText
             '{joining_date_long}' => $user->joining_date ? Carbon::parse($user->joining_date)->format('jS F Y') : '',
             '{annual_ctc_figure}' => $user->annual_ctc ? PeopleFormat::inr($user->annual_ctc, 0, false) : '',
             '{ctc_in_words}' => $user->annual_ctc ? 'Rupees '.ucwords(str_replace(' rupees only', '', strtolower(IndianWords::rupees($user->annual_ctc)))).' Only' : '',
+            '{monthly_ctc_figure}' => $monthlyCtc !== null ? $fig($monthlyCtc) : '',
+            '{monthly_gross_figure}' => $gross !== null ? $fig($gross) : '',
+            '{monthly_net_figure}' => $gross !== null && $pt !== null ? $fig($gross - $pt) : '',
+            '{professional_tax_figure}' => $pt !== null ? $fig($pt) : '',
         ];
     }
 
