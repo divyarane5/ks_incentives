@@ -38,6 +38,7 @@
                             </div>
                             <div class="r d-flex gap-1 flex-wrap justify-content-end">
                                 <a class="btn btn-sm btn-outline-primary" target="_blank" href="{{ route('letters.pdf', $l) }}">PDF</a>
+                                <a class="btn btn-sm btn-outline-secondary" href="{{ route('letters.edit', $l) }}" title="Edit this letter"><i class="bx bx-edit"></i></a>
                                 <button type="button" class="btn btn-sm {{ $l->signed_pdf ? 'btn-success' : 'btn-outline-secondary' }}" data-bs-toggle="collapse" data-bs-target="#signed{{ $l->id }}" title="Signed with the USB token (DSC)">
                                     <i class="bx {{ $l->signed_pdf ? 'bx-check-shield' : 'bx-shield' }}"></i>
                                 </button>

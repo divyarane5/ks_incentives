@@ -50,6 +50,8 @@ Route::middleware('auth')->group(function () {
         Route::get('letters/issue', [LetterController::class, 'create'])->name('letters.create');
         Route::post('letters', [LetterController::class, 'store'])->name('letters.store');
         Route::delete('letters/{letter}', [LetterController::class, 'destroy'])->name('letters.destroy');
+        Route::get('letters/{letter}/edit', [LetterController::class, 'edit'])->name('letters.edit');
+        Route::put('letters/{letter}', [LetterController::class, 'update'])->name('letters.update');
         Route::post('letters/{letter}/signed', [LetterController::class, 'uploadSigned'])->name('letters.signed');
         Route::post('letters/{letter}/email', [LetterController::class, 'email'])->name('letters.email');
         Route::get('letter-signatories/{signatory?}', [LetterController::class, 'editSignatory'])->name('letters.signatory.edit');

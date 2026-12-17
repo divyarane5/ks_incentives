@@ -276,6 +276,48 @@ class LetterController extends Controller
         return (string) ($u->entity ?: ($u->businessUnit?->name ?? config('app.name')));
     }
 
+    /** Change a letter already issued (text, date, reference, signature). Same letter, same reference. */
+    public function edit(Request $request, IssuedLetter $letter)
+    {
+        $this->hrOnly($request);
+        $letter->load('user');
+        $signatories = Schema::hasTable('letter_signatories') ? LetterSignatory::where('active', true)->orderBy('name')->get() : collect();
+
+        return view('hr.letters.edit', compact('letter', 'signatories'));
+    }
+
+    public function update(Request $request, IssuedLetter $letter)
+    {
+        $this->hrOnly($request);
+        $data = $request->validate([
+            'subject' => 'nullable|string|max:190',
+            'body' => 'required|string|max:200000',
+            'letter_date' => 'required|date',
+            'reference' => 'nullable|string|max:60',
+            'signatory' => 'nullable|string|max:20',
+        ]);
+        $sign = $data['signatory'] ?? null;
+        unset($data['signatory']);
+        if (Schema::hasColumn('issued_letters', 'letter_signatory_id')) {
+            $data['no_signature'] = $sign === 'none';
+            $data['letter_signatory_id'] = ctype_digit((string) $sign) ? (int) $sign : null;
+        }
+        if (empty($data['reference'])) {
+            unset($data['reference']); // keep the one it has
+        }
+        $letter->fill($data);
+        // A copy signed with the DSC token no longer matches changed text: stop showing it (the file is kept).
+        $resign = $letter->signed_pdf && $letter->isDirty(['subject', 'body', 'letter_date', 'reference']);
+        if ($resign) {
+            $letter->signed_pdf = null;
+        }
+        $letter->save();
+
+        return redirect()->route('letters.index', ['user_id' => $letter->user_id])
+            ->with('success', 'Letter updated.'.($resign ? ' The DSC-signed copy no longer matched, so please sign the new PDF and upload it again.' : '')
+                .' <a href="'.route('letters.pdf', $letter).'" target="_blank">Open PDF</a>');
+    }
+
     public function destroy(Request $request, IssuedLetter $letter)
     {
         $this->hrOnly($request);
