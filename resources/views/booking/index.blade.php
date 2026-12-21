@@ -1132,6 +1132,24 @@
 
     });
    
+  /* ================= DELETE BOOKING ================= */
+
+    $(document).on('click', '.rs-delete-booking', function () {
+        var $a = $(this);
+        var msg = 'Delete booking #' + $a.data('id') + ' (' + $a.data('client') + ')?';
+        if (String($a.data('invoiced')) === '1') {
+            msg += '\n\nThis booking has invoices. Its collections will no longer count in reports or incentives.';
+        }
+        if (!window.confirm(msg)) {
+            return;
+        }
+        var $f = $('<form method="POST"></form>').attr('action', $a.data('url'));
+        $f.append($('<input type="hidden" name="_token">').val('{{ csrf_token() }}'));
+        $f.append('<input type="hidden" name="_method" value="DELETE">');
+        $('body').append($f);
+        $f.trigger('submit');
+    });
+
   /* ================= OPEN PAYMENT MODAL ================= */
 
     $(document).on('click', '.add-payment', function () {
