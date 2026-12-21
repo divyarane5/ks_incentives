@@ -675,6 +675,16 @@ class BookingBrokeragePaymentController extends Controller
             $status = 'partial';
 
         }
+        elseif (
+            // Every invoice so far is paid, but part of the brokerage is not invoiced yet.
+            // Small rounding gaps (up to 0.05% or 1% of the amount) count as fully invoiced.
+            (float) $totalInvoicePercent + 0.05 < (float) $totalBrokeragePercent
+            && (float) $totalInvoiceAmount < 0.99 * (float) $booking->current_effective_amount
+        ) {
+
+            $status = 'partial';
+
+        }
         else {
 
             $status = 'completed';

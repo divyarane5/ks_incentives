@@ -1,73 +1,180 @@
 @extends('layouts.app')
 @section('content')
+@include('users.partials.people-styles')
 <style>
-   .team-hover{
-   cursor:pointer;
-   text-decoration: underline dotted;
+   /* ---------- KeyBookings list (phone first) ---------- */
+   .bk .kp-hero h1 { margin-bottom: 4px; }
+   .bk-hero-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; position: relative; z-index: 1; }
+   .bk-hero-btns { display: flex; gap: 6px; flex-shrink: 0; }
+   .bk-hero-btns .btn { font-size: .8rem; padding: 7px 12px; border-radius: 9px; white-space: nowrap; }
+   .bk-fy { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 14px -16px 0; padding: 0 16px; position: relative; z-index: 1; }
+   .bk-fy::-webkit-scrollbar { display: none; }
+   .bk-fy button { flex: 0 0 auto; border: 1px solid color-mix(in srgb, #fff 28%, transparent); background: transparent; color: #fff; border-radius: 999px; padding: 6px 13px; font-size: .8rem; font-weight: 600; white-space: nowrap; }
+   .bk-fy button.on { background: var(--kp-gold); border-color: var(--kp-gold); color: var(--kp-navy); }
+   .bk .kp-fact .v { font-size: 1.05rem; }
+   .bk .kp-fact .v.loading { color: #c4cad6; }
+
+   .bk-filter-toggle { width: 100%; display: flex; align-items: center; justify-content: space-between; background: #fff; border: 1px solid var(--kp-line); border-radius: 12px; padding: 11px 14px; font-weight: 700; color: var(--kp-navy); margin-bottom: 10px; }
+   .bk-filter-toggle .n { background: var(--kp-gold); color: var(--kp-navy); border-radius: 999px; font-size: .72rem; padding: 2px 8px; margin-left: 6px; }
+   .bk-filter-toggle .n:empty { display: none; }
+   .bk-filters .kp-panel-b { padding: 12px 14px 14px; }
+   .bk-filters label { font-size: .72rem; font-weight: 600; color: var(--kp-muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 3px; display: block; }
+   .bk-filters .form-control, .bk-filters .form-select, .bk-filters .bootstrap-select > .dropdown-toggle { min-height: 42px; border-radius: 10px; font-size: 15px; }
+   .bk-filters .bootstrap-select { width: 100% !important; }
+   .bk-filter-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+   .bk-filter-actions .btn { min-height: 42px; border-radius: 10px; font-weight: 700; flex: 1 1 0; }
+
+   /* list panel + datatables controls */
+   .bk-list .kp-panel-h { flex-wrap: wrap; }
+   .bk-list .dataTables_wrapper { padding: 0; }
+   .bk-list .dataTables_length, .bk-list .dataTables_filter { padding: 10px 14px 0; }
+   .bk-list .dataTables_filter { text-align: left !important; }
+   .bk-list .dataTables_filter label { width: 100%; font-size: 0; display: block; }
+   .bk-list .dataTables_filter input { display: block !important; }
+   .bk-list .dataTables_filter input { width: 100% !important; margin: 0 !important; min-height: 42px; border-radius: 10px; font-size: 15px; padding-left: 36px !important; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%236b778c' stroke-width='2' viewBox='0 0 24 24'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 12px center; }
+   .bk-list .dataTables_length { display: none; }
+   @media (min-width: 768px) { .bk-list .dataTables_length { display: block; } .bk-list .dataTables_filter { text-align: right !important; margin-left: auto; } .bk-list .dataTables_length label { font-size: .8rem; color: var(--kp-muted); } }
+   .bk-list .dataTables_info { padding: 12px 14px 0 !important; font-size: .8rem; color: var(--kp-muted); }
+   .bk-list .dataTables_paginate { padding: 8px 14px 14px !important; }
+   .bk-list .dataTables_paginate .pagination { justify-content: center; flex-wrap: wrap; margin: 0; }
+   .bk-list .dataTables_processing { top: 60px !important; z-index: 4; border-radius: 10px; }
+
+   #booking-datatable { font-size: .84rem; margin: 0 !important; border-collapse: collapse !important; }
+   #booking-datatable thead th, .bk-list .dataTables_scrollHead th { background: #f6f8fb; color: var(--kp-muted); font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; font-weight: 700; border-bottom: 1px solid var(--kp-line) !important; white-space: nowrap; }
+   #booking-datatable tbody td { vertical-align: middle; border-color: var(--kp-line); }
+   #booking-datatable tbody tr:hover td { background: #fafbfd; }
+   #booking-datatable td.bk-id a { font-weight: 700; color: var(--kp-navy); }
+   #booking-datatable td.bk-client .c { font-weight: 600; color: var(--kp-text); }
+   #booking-datatable td.bk-client .p { font-size: .75rem; color: var(--kp-muted); }
+   #booking-datatable td.bk-num { text-align: right; font-variant-numeric: tabular-nums; }
+   #booking-datatable select, #bookingCards select.bk-status { width: 118px; border: 1px solid var(--kp-line); border-radius: 8px; padding: 4px 6px; font-size: .78rem; background: #fff; }
+
+   /* phone cards */
+   #bookingCards { display: none; padding: 10px 14px 0; }
+   .bk-card { border: 1px solid var(--kp-line); border-radius: 12px; padding: 12px; margin-bottom: 10px; background: #fff; }
+   .bk-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+   .bk-card-top a.t { font-weight: 700; color: var(--kp-text); font-size: .98rem; text-decoration: none; display: block; }
+   .bk-card .m { font-size: .78rem; color: var(--kp-muted); }
+   .bk-card .id { font-size: .72rem; font-weight: 700; color: var(--kp-navy); background: var(--rs-navy-soft, #eef1f6); border-radius: 6px; padding: 2px 7px; white-space: nowrap; }
+   .bk-card-nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin: 10px 0; }
+   .bk-card-nums > div { background: #f6f8fb; border-radius: 8px; padding: 5px 6px; min-width: 0; }
+   .bk-card-nums .l { font-size: .6rem; text-transform: uppercase; letter-spacing: .04em; color: var(--kp-muted); font-weight: 600; }
+   .bk-card-nums .v { font-weight: 700; color: var(--kp-navy); font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+   .bk-card-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+   .bk-card-foot .grow { flex: 1; }
+   .bk-card-foot .badge { font-size: .7rem; }
+   .bk-card-team { font-size: .78rem; color: var(--kp-muted); margin-top: 8px; }
+   .bk-card-team b { color: var(--kp-text); font-weight: 600; }
+   .bk-empty { text-align: center; color: var(--kp-muted); padding: 24px 0; }
+
+   @media (max-width: 767.98px) {
+      .bk-list .dataTables_scroll, .bk-list table#booking-datatable { display: none !important; }
+      #bookingCards { display: block; }
+      .bk-list .dataTables_paginate .paginate_button.page-item:not(.previous):not(.next):not(.active) { display: none; }
    }
-   #booking-datatable select {
-   width: 115px;
+   @media (min-width: 768px) {
+      .bk-filter-toggle { display: none; }
+      .bk-filters.collapse:not(.show) { display: block; }
+      .bk-filter-actions .btn { flex: 0 0 auto; min-width: 130px; }
+      .bk-fy { margin: 16px 0 0; padding: 0; }
+      .bk-list .dataTables_filter { max-width: 360px; }
    }
 </style>
 <div id="statusMsg" style="position:fixed; top:20px; right:20px; z-index:9999;"></div>
-<div class="container-xxl flex-grow-1 container-p-y">
-   <div class="row">
-      <h4 class="fw-bold py-3 mb-4 col-md-6">
-         <span class="text-muted fw-light">Booking /</span> List
-      </h4>
-      <div class="col-md-6 text-end">
-         @can('booking-create')
-         <a href="{{ route('booking.create') }}" class="btn btn-primary">
-         Add Booking
-         </a>
-         @endcan
+<div class="container-xxl flex-grow-1 container-p-y kp bk">
+
+   {{-- ================= HEADER ================= --}}
+   <div class="kp-hero">
+      <div class="bk-hero-row">
+         <div>
+            <h1>Bookings</h1>
+            <div class="kp-sub" id="bkSubtitle">All bookings you can see</div>
+         </div>
+         <div class="bk-hero-btns">
+            @can('booking-create')
+            <a href="{{ route('booking.create') }}" class="btn btn-kp">
+               <i class="bx bx-plus"></i> Add<span class="d-none d-sm-inline"> booking</span>
+            </a>
+            @endcan
+         </div>
+      </div>
+      <div class="bk-fy" id="fyChips" role="tablist" aria-label="Financial year">
+         <button type="button" data-fy="">All years</button>
+         @foreach(($financialYears ?? []) as $fy)
+         <button type="button" data-fy="{{ $fy }}">FY {{ $fy }}-{{ substr($fy + 1, -2) }}</button>
+         @endforeach
+      </div>
+      {{-- the chips above drive this hidden select --}}
+      <select id="financialYearFilter" class="raw-select d-none" aria-hidden="true" tabindex="-1">
+         <option value="">All years</option>
+         @foreach(($financialYears ?? []) as $fy)
+         <option value="{{ $fy }}">FY {{ $fy }}-{{ substr($fy + 1, -2) }}</option>
+         @endforeach
+      </select>
+   </div>
+
+   {{-- ================= TOTALS FOR THE CURRENT FILTERS ================= --}}
+   <div class="kp-facts">
+      <div class="kp-fact">
+         <div class="l">Bookings</div>
+         <div class="v loading" id="totBookings">–</div>
+         <div class="s" id="totBookingsSub">&nbsp;</div>
+      </div>
+      <div class="kp-fact">
+         <div class="l">Agreement value</div>
+         <div class="v loading kp-money" id="totAgreement">–</div>
+         <div class="s">Not counting cancelled</div>
+      </div>
+      <div class="kp-fact">
+         <div class="l">Revenue</div>
+         <div class="v loading kp-money" id="totRevenue">–</div>
+         <div class="s">Final revenue</div>
+      </div>
+      <div class="kp-fact">
+         <div class="l">Pending collection</div>
+         <div class="v loading kp-money" id="totPending">–</div>
+         <div class="s">Invoiced, not yet received</div>
       </div>
    </div>
-   <div class="card mb-3">
-      <div class="card-body">
-         <div class="row">
-            <div class="col-md-2">
-               <label>Project</label>
-               <select id="projectFilter"
-                  class="selectpicker form-select"
-                  data-live-search="true">
-               </select>
+
+   {{-- ================= FILTERS ================= --}}
+   <button type="button" class="bk-filter-toggle" data-bs-toggle="collapse" data-bs-target="#bkFilters" aria-expanded="false" aria-controls="bkFilters">
+      <span><i class="bx bx-filter-alt"></i> Filters<span class="n" id="bkFilterCount"></span></span>
+      <i class="bx bx-chevron-down"></i>
+   </button>
+   <div class="kp-panel bk-filters collapse" id="bkFilters">
+      <div class="kp-panel-h d-none d-md-flex">
+         <h2><i class="bx bx-filter-alt"></i> Filters</h2>
+         <span class="kp-note">Pick filters, then press Apply</span>
+      </div>
+      <div class="kp-panel-b">
+         <div class="row g-2">
+            <div class="col-6 col-md-4 col-xl-2">
+               <label for="projectFilter">Project</label>
+               <select id="projectFilter" class="selectpicker form-select" data-live-search="true"></select>
             </div>
-            <div class="col-md-2">
-               <label>Developer</label>
-               <select id="developerFilter"
-                        class="selectpicker form-select"
-                        data-live-search="true">
-                </select>
+            <div class="col-6 col-md-4 col-xl-2">
+               <label for="developerFilter">Developer</label>
+               <select id="developerFilter" class="selectpicker form-select" data-live-search="true"></select>
             </div>
-            <div class="col-md-2">
-               <label>FOS</label>
-               <select id="fosFilter" class="selectpicker form-select" data-live-search="true">
-               </select>
+            <div class="col-6 col-md-4 col-xl-2">
+               <label for="fosFilter">FOS</label>
+               <select id="fosFilter" class="selectpicker form-select" data-live-search="true"></select>
             </div>
-            <div class="col-md-2">
-               <label>TL</label>
-               <select id="tlFilter"
-                  class="selectpicker form-select"
-                  data-live-search="true">
-               </select>
+            <div class="col-6 col-md-4 col-xl-2">
+               <label for="tlFilter">TL</label>
+               <select id="tlFilter" class="selectpicker form-select" data-live-search="true"></select>
             </div>
-            <div class="col-md-2">
-               <label>Sr TL</label>
-               <select id="srtlFilter"
-                  class="selectpicker form-select"
-                  data-live-search="true">
-               </select>
+            <div class="col-6 col-md-4 col-xl-2">
+               <label for="srtlFilter">Sr TL</label>
+               <select id="srtlFilter" class="selectpicker form-select" data-live-search="true"></select>
             </div>
-            <div class="col-md-2">
-               <label>CH</label>
-               <select id="chFilter"
-                  class="selectpicker form-select"
-                  data-live-search="true">
-               </select>
+            <div class="col-6 col-md-4 col-xl-2">
+               <label for="chFilter">CH</label>
+               <select id="chFilter" class="selectpicker form-select" data-live-search="true"></select>
             </div>
-            <div class="col-md-2">
-               <label>Booking Status</label>
+            <div class="col-6 col-md-4 col-xl-2">
+               <label for="bookingStatusFilter">Booking status</label>
                <select id="bookingStatusFilter" class="form-select">
                   <option value="">All</option>
                   <option value="approved">Approved</option>
@@ -75,8 +182,8 @@
                   <option value="cancelled">Cancelled</option>
                </select>
             </div>
-            <div class="col-md-2">
-               <label>Payment Status</label>
+            <div class="col-6 col-md-4 col-xl-2">
+               <label for="paymentStatusFilter">Payment status</label>
                <select id="paymentStatusFilter" class="form-select">
                   <option value="">All</option>
                   <option value="pending">Pending</option>
@@ -84,61 +191,45 @@
                   <option value="completed">Completed</option>
                </select>
             </div>
-            <div class="col-md-2">
-               <label>Lead Source</label>
-               <input type="text"
-                  id="leadSourceFilter"
-                  class="form-control">
+            <div class="col-6 col-md-4 col-xl-2">
+               <label for="leadSourceFilter">Lead source</label>
+               <input type="text" id="leadSourceFilter" class="form-control" placeholder="e.g. 99acres">
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+               <label for="bookingFrom">Booked from</label>
+               <input type="date" id="bookingFrom" class="form-control">
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+               <label for="bookingTo">Booked to</label>
+               <input type="date" id="bookingTo" class="form-control">
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+               <label for="agreementMin">Agreement min</label>
+               <input type="number" id="agreementMin" class="form-control" inputmode="numeric">
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+               <label for="agreementMax">Agreement max</label>
+               <input type="number" id="agreementMax" class="form-control" inputmode="numeric">
             </div>
          </div>
-         <hr>
-         <div class="row">
-            <div class="col-md-2">
-               <label>Booking From</label>
-               <input type="date"
-                  id="bookingFrom"
-                  class="form-control">
-            </div>
-            <div class="col-md-2">
-               <label>Booking To</label>
-               <input type="date"
-                  id="bookingTo"
-                  class="form-control">
-            </div>
-            <div class="col-md-2">
-               <label>Agreement Min</label>
-               <input type="number"
-                  id="agreementMin"
-                  class="form-control">
-            </div>
-            <div class="col-md-2">
-               <label>Agreement Max</label>
-               <input type="number"
-                  id="agreementMax"
-                  class="form-control">
-            </div>
-            <div class="col-md-2">
-               <label>&nbsp;</label>
-               <button class="btn btn-primary w-100"
-                  id="applyFilter">
-               Apply
-               </button>
-            </div>
-            <div class="col-md-2">
-               <label>&nbsp;</label>
-               <button class="btn btn-success w-100"
-                  id="exportBookings">
-               Export Excel
-               </button>
-            </div>
+         <div class="bk-filter-actions">
+            <button type="button" class="btn btn-primary" id="applyFilter"><i class="bx bx-check"></i> Apply</button>
+            <button type="button" class="btn btn-outline-secondary" id="clearBookingFilters" title="Go back to page 1 with no filters"><i class="bx bx-reset"></i> Clear filters</button>
+            <button type="button" class="btn btn-outline-success" id="exportBookings"><i class="bx bx-download"></i> Export Excel</button>
          </div>
       </div>
    </div>
-   <div class="card">
-      <h5 class="card-header">Bookings</h5>
+
+   {{-- ================= LIST ================= --}}
+   <div class="kp-panel bk-list">
+      <div class="kp-panel-h">
+         <h2><i class="bx bx-building-house"></i> Booking list</h2>
+         <span class="kp-note">Tap a booking to open it</span>
+      </div>
+      <div id="bookingCards" aria-live="polite"></div>
       <div class="table-responsive">
         <table id="booking-datatable"
-            class="table table-striped table-bordered nowrap"
+            class="table nowrap"
             width="100%">
             <thead>
                 <tr>
@@ -657,6 +748,211 @@
 <script>
  let totalInvoiceUsed = 0;
 
+    /* ================= REMEMBER PAGE AND FILTERS =================
+       The list keeps its page, sort, search box and filters for this
+       browser tab, so after viewing or editing a booking you come back
+       to the same place. "Clear filters" starts fresh. */
+
+    var RS_BOOKING_FILTERS_KEY = 'rsBookingListFilters';
+    var rsBookingFilterIds = [
+        'projectFilter', 'developerFilter',
+        'fosFilter', 'tlFilter', 'srtlFilter', 'chFilter',
+        'bookingStatusFilter', 'paymentStatusFilter', 'leadSourceFilter',
+        'financialYearFilter',
+        'bookingFrom', 'bookingTo', 'agreementMin', 'agreementMax'
+    ];
+    // These dropdowns get their options later (by ajax), so their saved
+    // value waits here until the options arrive.
+    var rsBookingAsyncFilters = [
+        'projectFilter', 'developerFilter',
+        'fosFilter', 'tlFilter', 'srtlFilter', 'chFilter'
+    ];
+    var rsPendingFilters = {};
+
+    (function () {
+        var saved = {};
+        try {
+            saved = JSON.parse(sessionStorage.getItem(RS_BOOKING_FILTERS_KEY) || '{}') || {};
+        } catch (e) {
+            saved = {};
+        }
+        rsBookingFilterIds.forEach(function (id) {
+            var v = saved[id];
+            if (v === undefined || v === null || v === '') {
+                return;
+            }
+            if (rsBookingAsyncFilters.indexOf(id) !== -1) {
+                rsPendingFilters[id] = String(v);
+            } else {
+                $('#' + id).val(v);
+            }
+        });
+        // First visit in this browser tab: open on the current financial
+        // year. Picking "All years" is remembered like any other filter.
+        if (!Object.prototype.hasOwnProperty.call(saved, 'financialYearFilter')) {
+            $('#financialYearFilter').val("{{ ($financialYears ?? [])[0] ?? '' }}");
+        }
+    })();
+
+    function rsFilterVal(id) {
+        if (Object.prototype.hasOwnProperty.call(rsPendingFilters, id)) {
+            return rsPendingFilters[id];
+        }
+        return $('#' + id).val() || '';
+    }
+
+    function rsSaveBookingFilters() {
+        var values = {};
+        rsBookingFilterIds.forEach(function (id) {
+            values[id] = rsFilterVal(id);
+        });
+        try {
+            sessionStorage.setItem(RS_BOOKING_FILTERS_KEY, JSON.stringify(values));
+        } catch (e) {}
+    }
+
+    /* ---------- small display helpers ---------- */
+
+    var RS_BOOKING_BASE = "{{ url('booking') }}";
+
+    function rsBookingUrl(id) {
+        return RS_BOOKING_BASE + '/' + encodeURIComponent(id);
+    }
+
+    function rsEsc(v) {
+        return String(v === null || v === undefined ? '' : v)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function rsDate(v) {
+        if (!v) return '–';
+        var m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (!m) return rsEsc(v);
+        var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+        return m[3] + ' ' + months[parseInt(m[2], 10) - 1] + ' ' + m[1];
+    }
+
+    // Indian short money: ₹4.25 Cr, ₹18.6 L, ₹45,000
+    function rsMoney(n) {
+        n = Number(n) || 0;
+        var a = Math.abs(n), s = n < 0 ? '-' : '';
+        if (a >= 1e7) return s + '₹' + (a / 1e7).toFixed(a >= 1e9 ? 0 : 2) + ' Cr';
+        if (a >= 1e5) return s + '₹' + (a / 1e5).toFixed(1) + ' L';
+        return s + '₹' + Math.round(a).toLocaleString('en-IN');
+    }
+
+    // Numbers in the list come formatted ("3,270,000"); turn them back for short money
+    function rsNum(v) {
+        return Number(String(v === null || v === undefined ? '' : v).replace(/[^0-9.\-]/g, '')) || 0;
+    }
+
+    function rsShowBookingTotals(t) {
+        if (!t) return;
+        $('#totBookings').text(Number(t.bookings || 0).toLocaleString('en-IN')).removeClass('loading');
+        $('#totBookingsSub').text((Number(t.approved || 0)).toLocaleString('en-IN') + ' approved · ' + (Number(t.cancelled || 0)).toLocaleString('en-IN') + ' cancelled');
+        $('#totAgreement').text(rsMoney(t.agreement)).removeClass('loading');
+        $('#totRevenue').text(rsMoney(t.revenue)).removeClass('loading');
+        $('#totPending').text(rsMoney(t.pending_collection)).removeClass('loading');
+    }
+
+    function rsSyncFyChips() {
+        var fy = String(rsFilterVal('financialYearFilter') || '');
+        var label = 'All bookings you can see';
+        $('#fyChips button').each(function () {
+            var on = String($(this).data('fy')) === fy;
+            $(this).toggleClass('on', on).attr('aria-pressed', on ? 'true' : 'false');
+            if (on && fy) label = 'Booked in ' + $(this).text() + ' (April to March)';
+        });
+        $('#bkSubtitle').text(label);
+        var $on = $('#fyChips button.on');
+        if ($on.length && $on[0].scrollIntoView) {
+            var box = $('#fyChips')[0];
+            box.scrollLeft = Math.max(0, $on[0].offsetLeft - 16);
+        }
+    }
+
+    // How many filters are on (shown on the phone Filters button)
+    function rsCountFilters() {
+        var n = 0;
+        rsBookingFilterIds.forEach(function (id) {
+            if (id !== 'financialYearFilter' && rsFilterVal(id) !== '') n++;
+        });
+        $('#bkFilterCount').text(n ? n : '');
+    }
+
+    function rsBadge(status) {
+        var map = { approved: 'success', pending: 'warning', cancelled: 'danger' };
+        return map[status] || 'secondary';
+    }
+
+    // Phone view: one card per booking, same data as the table
+    function rsDrawBookingCards(table) {
+        var rows = table.rows({ page: 'current' }).data().toArray();
+        if (!rows.length) {
+            $('#bookingCards').html('<div class="bk-empty">No bookings match these filters</div>');
+            return;
+        }
+        var html = rows.map(function (r) {
+            var team = $('<div>').html(r.team_hierarchy || '').text().trim();
+            return '<div class="bk-card">' +
+                '<div class="bk-card-top"><div style="min-width:0">' +
+                    '<a class="t" href="' + rsBookingUrl(r.id) + '">' + rsEsc(r.client_name) + '</a>' +
+                    '<div class="m">' + rsEsc(r.project_name) + ' · ' + rsEsc(r.developer_name) + '</div>' +
+                    '<div class="m">' + rsDate(r.booking_date) + (r.lead_source ? ' · ' + rsEsc(r.lead_source) : '') + '</div>' +
+                '</div><span class="id">#' + rsEsc(r.id) + '</span></div>' +
+                '<div class="bk-card-nums">' +
+                    '<div><div class="l">Agreement</div><div class="v">' + rsMoney(rsNum(r.agreement_value)) + '</div></div>' +
+                    '<div><div class="l">Brokerage</div><div class="v">' + rsEsc($('<div>').html(r.total_brokerage_percent || '').text().replace(/\s+/g, '')) + '</div></div>' +
+                    '<div><div class="l">Revenue</div><div class="v">' + rsMoney(rsNum(r.final_revenue)) + '</div></div>' +
+                    '<div><div class="l">Pending</div><div class="v">' + rsMoney(rsNum(r.pending_collection_amount)) + '</div></div>' +
+                '</div>' +
+                '<div class="bk-card-foot">' +
+                    String(r.booking_confirm || '').replace('<select ', '<select class="bk-status" aria-label="Booking status" ') +
+                    '<span class="grow">' + (r.payment_status || '') + '</span>' +
+                    (r.action || '') +
+                '</div>' +
+                (team ? '<div class="bk-card-team">Team: <b>' + rsEsc(team) + '</b></div>' : '') +
+            '</div>';
+        }).join('');
+        $('#bookingCards').html(html);
+    }
+
+    // Called after a filter dropdown has its options: put the saved value back.
+    function rsRestoreFilterSelect(selector) {
+        var id = selector.replace('#', '');
+        if (!Object.prototype.hasOwnProperty.call(rsPendingFilters, id)) {
+            return;
+        }
+        var $el = $(selector);
+        var v = rsPendingFilters[id];
+        delete rsPendingFilters[id];
+        var found = $el.find('option').filter(function () {
+            return String(this.value) === v;
+        }).length > 0;
+        if (found) {
+            $el.val(v);
+        }
+        if ($el.hasClass('selectpicker')) {
+            $el.selectpicker('refresh');
+        }
+        rsCountFilters();
+        if (!found && $.fn.DataTable.isDataTable('#booking-datatable')) {
+            // Saved choice no longer exists: show the list without it.
+            $('#booking-datatable').DataTable().ajax.reload();
+        }
+    }
+
+    $(document).on('click', '#clearBookingFilters', function () {
+        try {
+            sessionStorage.removeItem(RS_BOOKING_FILTERS_KEY);
+        } catch (e) {}
+        if ($.fn.DataTable.isDataTable('#booking-datatable')) {
+            $('#booking-datatable').DataTable().state.clear();
+        }
+        window.location = "{{ route('booking.index') }}";
+    });
+
     $(document).ready(function () {
 
         loadUsersByRole('fos', '#fosFilter');
@@ -680,49 +976,79 @@
             responsive: false,
             order: [[0, 'desc']],
 
+            // Remember page, sort, rows per page and search for this tab
+            stateSave: true,
+            stateDuration: -1,
+
+            // Wait until typing pauses before searching (one request, not one per key)
+            searchDelay: 500,
+
             ajax: {
                 url: "{{ route('booking.index') }}",
 
                 data: function (d) {
 
-                    d.project_id = $('#projectFilter').val() || '';
-                    d.developer_id = $('#developerFilter').val() || '';
+                    d.project_id = rsFilterVal('projectFilter');
+                    d.developer_id = rsFilterVal('developerFilter');
 
-                    d.fos_id = $('#fosFilter').val() || '';
-                    d.tl_id = $('#tlFilter').val() || '';
-                    d.srtl_id = $('#srtlFilter').val() || '';
-                    d.ch_id = $('#chFilter').val() || '';
+                    d.fos_id = rsFilterVal('fosFilter');
+                    d.tl_id = rsFilterVal('tlFilter');
+                    d.srtl_id = rsFilterVal('srtlFilter');
+                    d.ch_id = rsFilterVal('chFilter');
 
-                    d.booking_status = $('#bookingStatusFilter').val() || '';
-                    d.payment_status = $('#paymentStatusFilter').val() || '';
+                    d.booking_status = rsFilterVal('bookingStatusFilter');
+                    d.payment_status = rsFilterVal('paymentStatusFilter');
 
-                    d.lead_source = $('#leadSourceFilter').val() || '';
+                    d.lead_source = rsFilterVal('leadSourceFilter');
 
-                    d.booking_from = $('#bookingFrom').val() || '';
-                    d.booking_to = $('#bookingTo').val() || '';
+                    d.financial_year = rsFilterVal('financialYearFilter');
 
-                    d.agreement_min = $('#agreementMin').val() || '';
-                    d.agreement_max = $('#agreementMax').val() || '';
+                    d.booking_from = rsFilterVal('bookingFrom');
+                    d.booking_to = rsFilterVal('bookingTo');
+
+                    d.agreement_min = rsFilterVal('agreementMin');
+                    d.agreement_max = rsFilterVal('agreementMax');
+
+                    rsSaveBookingFilters();
                 }
+            },
+
+            language: {
+                search: '',
+                searchPlaceholder: 'Search client, phone, project, booking no.',
+                processing: 'Loading bookings…',
+                info: 'Showing _START_–_END_ of _TOTAL_ bookings',
+                infoEmpty: 'No bookings',
+                infoFiltered: '',
+                zeroRecords: 'No bookings match these filters',
+                lengthMenu: 'Show _MENU_'
             },
 
             columns: [
 
-                { data: 'id' },
-                { data: 'booking_date' },
-                { data: 'client_name' },
-                { data: 'client_contact' },
-                { data: 'lead_source' },
+                { data: 'id', className: 'bk-id', render: function (v, type) {
+                    return type === 'display' ? '<a href="' + rsBookingUrl(v) + '">#' + v + '</a>' : v;
+                } },
+                { data: 'booking_date', render: function (v, type) {
+                    return type === 'display' ? rsDate(v) : v;
+                } },
+                { data: 'client_name', className: 'bk-client', render: function (v, type) {
+                    return type === 'display' ? '<div class="c">' + rsEsc(v) + '</div>' : v;
+                } },
+                { data: 'client_contact', render: function (v, type) {
+                    return type === 'display' && v ? '<a href="tel:' + rsEsc(v) + '">' + rsEsc(v) + '</a>' : rsEsc(v || '');
+                } },
+                { data: 'lead_source', render: function (v) { return rsEsc(v || '–'); } },
 
-                { data: 'project_name' },
-                { data: 'developer_name' },
+                { data: 'project_name', render: function (v) { return rsEsc(v); } },
+                { data: 'developer_name', render: function (v) { return rsEsc(v); } },
 
-                { data: 'booking_amount' },
-                { data: 'agreement_value' },
+                { data: 'booking_amount', className: 'bk-num' },
+                { data: 'agreement_value', className: 'bk-num' },
 
-                { data: 'total_brokerage_percent' },
-                { data: 'current_effective_amount' },
-                { data: 'final_revenue' },
+                { data: 'total_brokerage_percent', className: 'bk-num' },
+                { data: 'current_effective_amount', className: 'bk-num' },
+                { data: 'final_revenue', className: 'bk-num' },
 
                 {
                     data: 'team_hierarchy',
@@ -736,17 +1062,17 @@
                     searchable: false
                 },
 
-                { data: 'total_invoice_percent' },
-                { data: 'total_invoice_amount' },
-                { data: 'total_gst_amount' },
-                { data: 'total_grand_invoice_amount' },
+                { data: 'total_invoice_percent', className: 'bk-num' },
+                { data: 'total_invoice_amount', className: 'bk-num' },
+                { data: 'total_gst_amount', className: 'bk-num' },
+                { data: 'total_grand_invoice_amount', className: 'bk-num' },
 
-                { data: 'total_actual_receipt_amount' },
-                { data: 'total_received_amount' },
-                { data: 'pending_collection_amount' },
+                { data: 'total_actual_receipt_amount', className: 'bk-num' },
+                { data: 'total_received_amount', className: 'bk-num' },
+                { data: 'pending_collection_amount', className: 'bk-num' },
 
-                { data: 'pending_brokerage_percent' },
-                { data: 'pending_brokerage_amount' },
+                { data: 'pending_brokerage_percent', className: 'bk-num' },
+                { data: 'pending_brokerage_amount', className: 'bk-num' },
 
                 { data: 'payment_status' },
 
@@ -758,11 +1084,49 @@
             ]
         });
 
+        // Put the phone cards under the search box, above page numbers
+        $('#bookingCards').insertBefore(
+            $('#booking-datatable_wrapper .dataTables_scroll').closest('.row')
+        );
+
+        // Phone cards and the totals tiles are drawn from the same data
+        table.on('draw', function () {
+            rsDrawBookingCards(table);
+        });
+        table.on('xhr', function (e, settings, json) {
+            rsShowBookingTotals(json && json.totals);
+        });
+
+        // If the remembered page is now past the end (fewer bookings),
+        // jump to the last page that has bookings.
+        table.on('draw', function () {
+            var info = table.page.info();
+            if (info.recordsDisplay > 0 && info.start >= info.recordsDisplay) {
+                table.page('last').draw('page');
+            }
+        });
+
         /* ================= APPLY FILTER ================= */
 
         $('#applyFilter').click(function () {
             table.ajax.reload();
+            rsSyncFyChips();
+            rsCountFilters();
+            if (window.matchMedia('(max-width: 767.98px)').matches) {
+                $('#bkFilters').collapse('hide');
+            }
         });
+
+        /* ================= FINANCIAL YEAR CHIPS ================= */
+
+        $('#fyChips').on('click', 'button', function () {
+            $('#financialYearFilter').val(String($(this).data('fy')));
+            rsSyncFyChips();
+            rsCountFilters();
+            table.ajax.reload();
+        });
+        rsSyncFyChips();
+        rsCountFilters();
 
     });
    
@@ -1527,6 +1891,8 @@
             $el.selectpicker('refresh');
         }
 
+        rsRestoreFilterSelect('#projectFilter');
+
     }).fail(function (xhr) {
 
         console.log(
@@ -1560,6 +1926,8 @@
         if ($el.hasClass('selectpicker')) {
             $el.selectpicker('refresh');
         }
+
+        rsRestoreFilterSelect('#developerFilter');
 
     }).fail(function (xhr) {
 
@@ -1658,6 +2026,8 @@
                 if ($el.hasClass('selectpicker')) {
                     $el.selectpicker('refresh');
                 }
+
+                rsRestoreFilterSelect(selector);
             }
         );
     }
@@ -1670,43 +2040,50 @@
         let params = $.param({
 
             project_id:
-                $('#projectFilter').val(),
+                rsFilterVal('projectFilter'),
 
             developer_id:
-                $('#developerFilter').val(),
+                rsFilterVal('developerFilter'),
 
             fos_id:
-                $('#fosFilter').val(),
+                rsFilterVal('fosFilter'),
 
             tl_id:
-                $('#tlFilter').val(),
+                rsFilterVal('tlFilter'),
 
             srtl_id:
-                $('#srtlFilter').val(),
+                rsFilterVal('srtlFilter'),
 
             ch_id:
-                $('#chFilter').val(),
+                rsFilterVal('chFilter'),
 
             booking_status:
-                $('#bookingStatusFilter').val(),
+                rsFilterVal('bookingStatusFilter'),
 
             payment_status:
-                $('#paymentStatusFilter').val(),
+                rsFilterVal('paymentStatusFilter'),
 
             lead_source:
-                $('#leadSourceFilter').val(),
+                rsFilterVal('leadSourceFilter'),
+
+            financial_year:
+                rsFilterVal('financialYearFilter'),
 
             booking_from:
-                $('#bookingFrom').val(),
+                rsFilterVal('bookingFrom'),
 
             booking_to:
-                $('#bookingTo').val(),
+                rsFilterVal('bookingTo'),
 
             agreement_min:
-                $('#agreementMin').val(),
+                rsFilterVal('agreementMin'),
 
             agreement_max:
-                $('#agreementMax').val()
+                rsFilterVal('agreementMax'),
+
+            search:
+                ($.fn.DataTable.isDataTable('#booking-datatable')
+                    ? $('#booking-datatable').DataTable().search() : '')
         });
 
         window.location =
