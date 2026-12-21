@@ -303,7 +303,15 @@ class BookingController extends Controller
 
                                 <i class="bx bx-money me-1"></i> Add Payment
                             </a>
-
+                            ' . (auth()->user()->can('booking-delete') ? '
+                            <div class="dropdown-divider"></div>
+                            <a class="dropdown-item text-danger rs-delete-booking" href="javascript:void(0)"
+                                data-url="' . route('booking.destroy', $row->id) . '"
+                                data-id="' . $row->id . '"
+                                data-client="' . e($row->client_name) . '"
+                                data-invoiced="' . ((float) $row->total_invoice_amount > 0 ? 1 : 0) . '">
+                                <i class="bx bx-trash me-1"></i> Delete
+                            </a>' : '') . '
                         </div>
                     </div>';
                 })
@@ -539,10 +547,28 @@ class BookingController extends Controller
 
         return $pdf->download('booking-'.$booking->id.'.pdf');
     }
-    public function destroy($id)
+    public function destroy($id, BrokerageCalculationService $service)
     {
-        Booking::where('id', $id)->delete();
-        return redirect()->route('booking.index')->with('success', 'Booking Deleted Successfully');
+        $booking = Booking::findOrFail($id);
+
+        // Same access rule as the list: only bookings this user can see
+        $user = auth()->user();
+        if (!$user->hasAnyRole(['Super Admin', 'Admin', 'CRM', 'Accounts'])
+            && !in_array($booking->sales_user_id, $this->getAccessibleUserIds($user))) {
+            abort(403);
+        }
+
+        $booking->delete();
+
+        // One booking fewer changes the project's site ladder and the developer's AOP
+        if ($booking->project_id) {
+            $service->recalculateAll($booking->project_id);
+        }
+        if ($booking->developer_id) {
+            $service->recalculateDeveloperAop($booking->developer_id);
+        }
+
+        return redirect()->back()->with('success', 'Booking #' . $booking->id . ' deleted');
     }
 
     public function show($id)
@@ -711,7 +737,8 @@ class BookingController extends Controller
     {
         $user = auth()->user();
 
-        $query = Booking::withTrashed()
+        // Deleted bookings are left out of the list and the export
+        $query = Booking::query()
             ->with([
                 'project',
                 'developer',
