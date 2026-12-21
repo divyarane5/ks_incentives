@@ -27,7 +27,7 @@ class BookingController extends Controller
     use UserHierarchyTrait; // ✅ MUST ADD THIS
     function __construct()
     {
-        $this->middleware('permission:booking-view', ['only' => ['index', 'show']]);
+        $this->middleware('permission:booking-view', ['only' => ['index', 'show', 'export']]);
         $this->middleware('permission:booking-send-mail', ['only' => ['sendBookingMail']]);
         $this->middleware('permission:booking-create', ['only' => ['create','store']]);
         $this->middleware('permission:booking-edit', ['only' => ['edit','update']]);
@@ -43,151 +43,38 @@ class BookingController extends Controller
     public function index(Request $request)
     {
         if ($request->ajax()) {
-            $user = auth()->user();
-
-            $query = Booking::withTrashed()
-                ->with([
-                    'project',
-                    'developer',
-                    'user.reportingManager.reportingManager.reportingManager'
-                ])
-                ->select('bookings.*');
-
-            // ✅ FULL ACCESS ROLES
-            if (!$user->hasAnyRole(['Super Admin', 'Admin', 'CRM', 'Accounts'])) {
-
-                $accessibleUserIds = $this->getAccessibleUserIds($user);
-
-                $query->whereIn('sales_user_id', $accessibleUserIds);
-            }
-
+            $query = $this->bookingListQuery($request);
             $data = $query;
 
-            /*
-            |--------------------------------------------------------------------------
-            | Filters
-            |--------------------------------------------------------------------------
-            */
-
-            if ($request->filled('project_id')) {
-                $query->where('project_id', $request->project_id);
-            }
-
-            if ($request->filled('developer_id')) {
-                $query->where('developer_id', $request->developer_id);
-            }
-            /*
-            |--------------------------------------------------------------------------
-            | Team Filters
-            |--------------------------------------------------------------------------
-            */
-
-            if ($request->filled('fos_id')) {
-
-                $query->where('sales_user_id', $request->fos_id);
-            }
-
-            if ($request->filled('tl_id')) {
-
-                $query->whereHas('user', function ($q) use ($request) {
-
-                    $q->where('reporting_manager_id', $request->tl_id);
-                });
-            }
-
-            if ($request->filled('srtl_id')) {
-
-                $query->whereHas('user.reportingManager', function ($q) use ($request) {
-
-                    $q->where('reporting_manager_id', $request->srtl_id);
-                });
-            }
-
-            if ($request->filled('ch_id')) {
-
-                $query->whereHas(
-                    'user.reportingManager.reportingManager',
-                    function ($q) use ($request) {
-
-                        $q->where('reporting_manager_id', $request->ch_id);
-                    }
-                );
-            }
-            if ($request->filled('lead_source')) {
-
-                $query->where(
-                    'lead_source',
-                    'like',
-                    '%'.$request->lead_source.'%'
-                );
-            }
-            if ($request->filled('booking_status')) {
-                $query->where('booking_confirm', $request->booking_status);
-            }
-
-            if ($request->filled('payment_status')) {
-                $query->where('payment_status', $request->payment_status);
-            }
-
-            if ($request->filled('booking_from')) {
-                $query->whereDate(
-                    'booking_date',
-                    '>=',
-                    $request->booking_from
-                );
-            }
-
-            if ($request->filled('booking_to')) {
-                $query->whereDate(
-                    'booking_date',
-                    '<=',
-                    $request->booking_to
-                );
-            }
-            if ($request->filled('agreement_min')) {
-
-                $query->where(
-                    'agreement_value',
-                    '>=',
-                    $request->agreement_min
-                );
-            }
-
-            if ($request->filled('agreement_max')) {
-
-                $query->where(
-                    'agreement_value',
-                    '<=',
-                    $request->agreement_max
-                );
-            }
             return DataTables::of($data)
                 ->filter(function ($query) use ($request) {
 
-                    if ($search = $request->input('search.value')) {
+                    $this->applyBookingSearch($query, $request->input('search.value'));
+                })
+                // Totals for the tiles at the top of the list (same filters and search)
+                ->withQuery('totals', function ($filtered) {
+                    $q = clone $filtered;
+                    $base = $q instanceof \Illuminate\Database\Eloquent\Builder ? $q->toBase() : $q;
+                    $row = $base->cloneWithout(['orders', 'limit', 'offset', 'columns'])
+                        ->cloneWithoutBindings(['order', 'select'])
+                        ->selectRaw("
+                            COUNT(*) as bookings,
+                            SUM(CASE WHEN bookings.booking_confirm = 'approved' THEN 1 ELSE 0 END) as approved,
+                            SUM(CASE WHEN bookings.booking_confirm = 'cancelled' THEN 1 ELSE 0 END) as cancelled,
+                            SUM(CASE WHEN bookings.booking_confirm <> 'cancelled' AND bookings.deleted_at IS NULL THEN bookings.agreement_value ELSE 0 END) as agreement,
+                            SUM(CASE WHEN bookings.booking_confirm <> 'cancelled' AND bookings.deleted_at IS NULL THEN bookings.final_revenue ELSE 0 END) as revenue,
+                            SUM(CASE WHEN bookings.booking_confirm <> 'cancelled' AND bookings.deleted_at IS NULL THEN bookings.pending_collection_amount ELSE 0 END) as pending_collection
+                        ")
+                        ->first();
 
-                        $query->where(function ($q) use ($search) {
-
-                            $q->where('bookings.id', 'like', "%{$search}%")
-                            ->orWhere('bookings.client_name', 'like', "%{$search}%")
-                            ->orWhere('bookings.client_contact', 'like', "%{$search}%")
-                            ->orWhere('bookings.lead_source', 'like', "%{$search}%")
-                            ->orWhere('bookings.booking_amount', 'like', "%{$search}%")
-                            ->orWhere('bookings.agreement_value', 'like', "%{$search}%")
-                            ->orWhere('bookings.total_brokerage_percent', 'like', "%{$search}%")
-
-                            // 🔥 IMPORTANT: relationships search
-                            ->orWhereHas('project', function ($q2) use ($search) {
-                                $q2->where('name', 'like', "%{$search}%");
-                            })
-
-                            ->orWhereHas('developer', function ($q3) use ($search) {
-                                $q3->where('name', 'like', "%{$search}%");
-                            });
-
-                        });
-                    }
-
+                    return [
+                        'bookings' => (int) ($row->bookings ?? 0),
+                        'approved' => (int) ($row->approved ?? 0),
+                        'cancelled' => (int) ($row->cancelled ?? 0),
+                        'agreement' => (float) ($row->agreement ?? 0),
+                        'revenue' => (float) ($row->revenue ?? 0),
+                        'pending_collection' => (float) ($row->pending_collection ?? 0),
+                    ];
                 })
                 ->addColumn('project_name', function ($row) {
                     return optional($row->project)->name ?? '-';
@@ -439,7 +326,17 @@ class BookingController extends Controller
             DeveloperBillingEntity::where('status',1)
             ->orderBy('entity_name')
             ->get();
-         return view('booking.index', compact('companyBanks','developerBillingEntities'));
+        // Financial years (April to March) from the first booking to today
+        $currentFy = now()->month >= 4 ? now()->year : now()->year - 1;
+        $firstDate = Booking::withTrashed()->min('booking_date');
+        $firstFy = $currentFy;
+        if ($firstDate) {
+            $first = \Carbon\Carbon::parse($firstDate);
+            $firstFy = min($currentFy, $first->month >= 4 ? $first->year : $first->year - 1);
+        }
+        $financialYears = range($currentFy, max($firstFy, $currentFy - 30));
+
+         return view('booking.index', compact('companyBanks','developerBillingEntities','financialYears'));
     }
 
     public function create()
@@ -806,8 +703,193 @@ class BookingController extends Controller
 
         return $query->select('id','name','role_id')->orderBy('name')->get();
     }
+    /**
+     * Bookings this user may see, with the list filters applied.
+     * Used by the list and by Export Excel so both show the same bookings.
+     */
+    private function bookingListQuery(Request $request)
+    {
+        $user = auth()->user();
+
+        $query = Booking::withTrashed()
+            ->with([
+                'project',
+                'developer',
+                'user.reportingManager.reportingManager.reportingManager'
+            ])
+            ->select('bookings.*');
+
+        // ✅ FULL ACCESS ROLES
+        if (!$user->hasAnyRole(['Super Admin', 'Admin', 'CRM', 'Accounts'])) {
+
+            $accessibleUserIds = $this->getAccessibleUserIds($user);
+
+            $query->whereIn('sales_user_id', $accessibleUserIds);
+        }
+
+
+        /*
+        |--------------------------------------------------------------------------
+        | Filters
+        |--------------------------------------------------------------------------
+        */
+
+        if ($request->filled('project_id')) {
+            $query->where('project_id', $request->project_id);
+        }
+
+        if ($request->filled('developer_id')) {
+            $query->where('developer_id', $request->developer_id);
+        }
+        /*
+        |--------------------------------------------------------------------------
+        | Team Filters
+        |--------------------------------------------------------------------------
+        */
+
+        if ($request->filled('fos_id')) {
+
+            $query->where('sales_user_id', $request->fos_id);
+        }
+
+        if ($request->filled('tl_id')) {
+
+            $query->whereHas('user', function ($q) use ($request) {
+
+                $q->where('reporting_manager_id', $request->tl_id);
+            });
+        }
+
+        if ($request->filled('srtl_id')) {
+
+            $query->whereHas('user.reportingManager', function ($q) use ($request) {
+
+                $q->where('reporting_manager_id', $request->srtl_id);
+            });
+        }
+
+        if ($request->filled('ch_id')) {
+
+            $query->whereHas(
+                'user.reportingManager.reportingManager',
+                function ($q) use ($request) {
+
+                    $q->where('reporting_manager_id', $request->ch_id);
+                }
+            );
+        }
+        if ($request->filled('lead_source')) {
+
+            $query->where(
+                'lead_source',
+                'like',
+                '%'.$request->lead_source.'%'
+            );
+        }
+        if ($request->filled('booking_status')) {
+            $query->where('booking_confirm', $request->booking_status);
+        }
+
+        if ($request->filled('payment_status')) {
+            $query->where('payment_status', $request->payment_status);
+        }
+
+        if ($request->filled('booking_from')) {
+            $query->whereDate(
+                'booking_date',
+                '>=',
+                $request->booking_from
+            );
+        }
+
+        if ($request->filled('booking_to')) {
+            $query->whereDate(
+                'booking_date',
+                '<=',
+                $request->booking_to
+            );
+        }
+        // Financial year (April to March), e.g. 2025 = FY 2025-26
+        if ($request->filled('financial_year')
+            && preg_match('/^\d{4}$/', (string) $request->financial_year)) {
+            $fyStart = (int) $request->financial_year;
+            $query->whereDate('booking_date', '>=', $fyStart . '-04-01')
+                ->whereDate('booking_date', '<=', ($fyStart + 1) . '-03-31');
+        }
+
+        if ($request->filled('agreement_min')) {
+
+            $query->where(
+                'agreement_value',
+                '>=',
+                $request->agreement_min
+            );
+        }
+
+        if ($request->filled('agreement_max')) {
+
+            $query->where(
+                'agreement_value',
+                '<=',
+                $request->agreement_max
+            );
+        }
+
+        return $query;
+    }
+
+    /**
+     * Search box on the bookings list. Projects and developers are looked
+     * up once by name instead of per booking, which keeps search fast.
+     */
+    private function applyBookingSearch($query, $search)
+    {
+        $search = trim((string) $search);
+        if ($search === '') {
+            return;
+        }
+        $like = '%' . $search . '%';
+
+        $projectIds = Project::where('name', 'like', $like)->pluck('id');
+        $developerIds = Developer::where('name', 'like', $like)->pluck('id');
+
+        $query->where(function ($q) use ($search, $like, $projectIds, $developerIds) {
+            $q->where('bookings.client_name', 'like', $like)
+                ->orWhere('bookings.client_contact', 'like', $like)
+                ->orWhere('bookings.lead_source', 'like', $like);
+
+            if (ctype_digit($search)) {
+                $q->orWhere('bookings.id', (int) $search);
+            }
+            if ($projectIds->isNotEmpty()) {
+                $q->orWhereIn('bookings.project_id', $projectIds);
+            }
+            if ($developerIds->isNotEmpty()) {
+                $q->orWhereIn('bookings.developer_id', $developerIds);
+            }
+        });
+    }
+
+    /**
+     * Export Excel: the bookings matching the list's filters and search.
+     * "All years" gives a summary sheet plus one sheet per financial year.
+     */
     public function export(Request $request)
     {
-        dd($request->all());
+        $query = $this->bookingListQuery($request)
+            ->with(['project', 'developer', 'user.reportingManager.reportingManager.reportingManager']);
+        $this->applyBookingSearch($query, $request->input('search'));
+
+        $bookings = $query->orderBy('booking_date')->orderBy('bookings.id')->get();
+
+        $fy = $request->filled('financial_year') && preg_match('/^\d{4}$/', (string) $request->financial_year)
+            ? (int) $request->financial_year
+            : null;
+        $name = $fy ? 'bookings-FY-' . $fy . '-' . substr((string) ($fy + 1), -2) : 'bookings-all-years';
+
+        return \Maatwebsite\Excel\Facades\Excel::download(
+            new \App\Exports\BookingsExport($bookings),
+            $name . '-' . now()->format('Y-m-d') . '.xlsx'
+        );
     }
 } 

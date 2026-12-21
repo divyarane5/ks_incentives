@@ -1,786 +1,361 @@
+@use('App\Support\PeopleFormat', 'F')
 @extends('layouts.app')
 @section('content')
+@include('users.partials.people-styles')
+@php
+   $inr = fn ($v) => F::inr((float) ($v ?? 0));
+   $pct = fn ($v) => number_format((float) ($v ?? 0), 2) . '%';
+   $date = fn ($v) => F::date($v) ?? '—';
+
+   $statusChip = [
+      'approved' => ['ok', 'Approved'],
+      'cancelled' => ['bad', 'Cancelled'],
+   ][$booking->booking_confirm] ?? ['warn', 'Pending approval'];
+   $payChip = [
+      'completed' => ['ok', 'Fully collected'],
+      'partial' => ['warn', 'Partly collected'],
+   ][$booking->payment_status] ?? ['bad', 'Collection pending'];
+
+   // Team: the team saved on the booking (at the time of booking), else today's reporting line
+   $sales = $booking->user;
+   $saved = $booking->team_source !== null || $booking->tl_user_id || $booking->sr_tl_user_id || $booking->ch_user_id;
+   $tl = $saved ? $booking->teamLeader : optional($sales)->reportingManager;
+   $srTl = $saved ? $booking->seniorTeamLeader : optional(optional($sales)->reportingManager)->reportingManager;
+   $ch = $saved ? $booking->clusterHead : optional(optional(optional($sales)->reportingManager)->reportingManager)->reportingManager;
+
+   $totalTds = (float) $payments->sum('tds_amount');
+   $settledBrokerage = (float) ($booking->total_received_amount ?? 0) + $totalTds;
+   $creditNotes = $payments->filter(fn ($p) => ! empty($p->credit_note_number));
+
+   // Collection progress against the grand invoice total
+   $grandTotal = (float) ($booking->total_grand_invoice_amount ?? 0);
+   $received = (float) ($booking->total_actual_receipt_amount ?? 0);
+   $pendingColl = (float) ($booking->pending_collection_amount ?? 0);
+   $share = fn ($v) => $grandTotal > 0 ? max(0, min(100, round(100 * $v / $grandTotal, 1))) : 0;
+   $invoicedShare = (float) ($booking->total_brokerage_percent ?? 0) > 0
+      ? max(0, min(100, round(100 * (float) $booking->total_invoice_percent / (float) $booking->total_brokerage_percent)))
+      : 0;
+
+   $unit = collect([
+      $booking->tower ? 'Tower ' . $booking->tower : null,
+      $booking->wing ? 'Wing ' . $booking->wing : null,
+      $booking->flat_no ? 'Flat ' . $booking->flat_no : null,
+      $booking->configuration,
+   ])->filter()->implode(' · ');
+   $phone = $booking->client_contact;
+@endphp
 <style>
-    .card-body {
-        margin-top: 20px;
-    }
-   .timeline{
-   position:relative;
-   margin-left:20px;
-   }
-   .timeline:before{
-   content:'';
-   position:absolute;
-   left:11px;
-   top:0;
-   bottom:0;
-   width:2px;
-   background:#d9d9d9;
-   }
-   .timeline-item{
-   position:relative;
-   margin-bottom:35px;
-   padding-left:40px;
-   }
-   .timeline-marker{
-   position:absolute;
-   left:0;
-   width:24px;
-   height:24px;
-   border-radius:50%;
-   }
-   .timeline-content{
-   background:#fff;
-   border:1px solid #eee;
-   padding:15px;
-   border-radius:8px;
-   }
-   .table th{
-   width: 35%;
-   background: #f7f7f7;
-   font-weight: 600;
-   }
-   .card{
-   border-radius: 12px;
-   box-shadow: 0 2px 10px rgba(0,0,0,0.04);
-   }
-   .badge{
-   font-size: 12px;
-   padding: 7px 10px;
-   }
-   .summary-card{
-   transition: 0.2s ease;
-   }
-   .summary-card:hover{
-   transform: translateY(-2px);
-   }
-   .info-title{
-   font-size: 12px;
-   color: #8592a3;
-   margin-bottom: 5px;
-   }
-   .info-value{
-   font-size: 15px;
-   font-weight: 600;
-   }
-   .section-title{
-   font-size: 16px;
-   font-weight: 700;
-   }
-   .table td{
-   vertical-align: middle;
+   .bkv .kp-hero .kp-sub + .kp-sub { margin-top: 2px; }
+   .bkv .kp-actions { grid-template-columns: repeat(4, 1fr); }
+   .bkv .kp-fact .v { font-size: 1.05rem; }
+   .bkv-stmt { list-style: none; margin: 0; padding: 0; }
+   .bkv-stmt li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px dashed var(--kp-line); font-size: .9rem; }
+   .bkv-stmt li:last-child { border-bottom: 0; }
+   .bkv-stmt li span:first-child { color: var(--kp-muted); }
+   .bkv-stmt li span:last-child { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+   .bkv-stmt li.sub span:first-child { padding-left: 12px; }
+   .bkv-stmt li.total { border-top: 2px solid var(--kp-line); border-bottom: 0; margin-top: 2px; }
+   .bkv-stmt li.total span { color: var(--kp-navy) !important; font-weight: 700; font-size: 1rem; }
+   .bkv-stmt li .minus { color: #b42318; }
+   .bkv-inv { border: 1px solid var(--kp-line); border-radius: 12px; padding: 12px; margin: 10px 0; }
+   .bkv-inv-top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+   .bkv-inv-top .t { font-weight: 700; color: var(--kp-text); }
+   .bkv-inv-top .m { font-size: .78rem; color: var(--kp-muted); }
+   .bkv-inv-top .r { text-align: right; flex-shrink: 0; }
+   .bkv-inv-top .r .amt { font-weight: 700; color: var(--kp-navy); font-variant-numeric: tabular-nums; }
+   .bkv-inv-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 10px; }
+   .bkv-inv-grid div { background: #f6f8fb; border-radius: 8px; padding: 6px 8px; min-width: 0; }
+   .bkv-inv-grid .l { font-size: .64rem; text-transform: uppercase; letter-spacing: .04em; color: var(--kp-muted); font-weight: 600; }
+   .bkv-inv-grid .v { font-weight: 600; font-size: .85rem; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+   .bkv-inv-grid .v.due { color: #b42318; }
+   .bkv-inv-note { font-size: .78rem; color: var(--kp-muted); margin-top: 8px; }
+   .bkv-bar-line { display: flex; justify-content: space-between; font-size: .8rem; color: var(--kp-muted); gap: 8px; flex-wrap: wrap; }
+   .bkv-bar-line b { color: var(--kp-text); }
+   @media (min-width: 768px) {
+      .bkv .kp-actions { grid-template-columns: repeat(4, 96px); }
+      .bkv-inv-grid { grid-template-columns: repeat(6, 1fr); }
+      .bkv-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+      .bkv-cols > .kp-panel { margin-bottom: 14px; }
    }
 </style>
-<div class="container-xxl flex-grow-1 container-p-y">
-   {{-- HEADER --}}
-   <div class="d-flex justify-content-between align-items-center mb-4">
-      <div>
-         <h4 class="fw-bold mb-1">
-            Booking #{{ $booking->id }}
-         </h4>
-         <div class="mt-1">
-            {{-- BOOKING STATUS --}}
-            @if($booking->booking_confirm == 'approved')
-            <span class="badge bg-success">Approved</span>
-            @elseif($booking->booking_confirm == 'cancelled')
-            <span class="badge bg-danger">Cancelled</span>
-            @else
-            <span class="badge bg-warning">Pending</span>
+<div class="container-xxl flex-grow-1 container-p-y kp bkv">
+
+   <div class="kp-crumb">
+      <a href="{{ route('booking.index') }}"><i class="bx bx-chevron-left"></i> Bookings</a>
+      <span>/</span>
+      <span>#{{ $booking->id }}</span>
+   </div>
+
+   {{-- ================= HEADER ================= --}}
+   <div class="kp-hero">
+      <div class="kp-hero-top">
+         <div class="kp-avatar-initials" aria-hidden="true">{{ F::initials($booking->client_name) }}</div>
+         <div style="min-width:0">
+            <h1>{{ $booking->client_name }}</h1>
+            <div class="kp-sub">{{ optional($booking->project)->name ?? '—' }} · {{ optional($booking->developer)->name ?? '—' }}</div>
+            @if($unit)
+            <div class="kp-sub">{{ $unit }}</div>
             @endif
-            {{-- PAYMENT STATUS --}}
-            @if($booking->payment_status == 'completed')
-            <span class="badge bg-success">Completed</span>
-            @elseif($booking->payment_status == 'partial')
-            <span class="badge bg-warning">Partial</span>
-            @else
-            <span class="badge bg-danger">Pending</span>
-            @endif
+            <div class="kp-chips">
+               <span class="kp-chip gold">#{{ $booking->id }}</span>
+               <span class="kp-chip {{ $statusChip[0] }}">{{ $statusChip[1] }}</span>
+               <span class="kp-chip {{ $payChip[0] }}">{{ $payChip[1] }}</span>
+               <span class="kp-chip"><i class="bx bx-calendar"></i> {{ $date($booking->booking_date) }}</span>
+               @if($booking->trashed())
+               <span class="kp-chip bad">Deleted</span>
+               @endif
+            </div>
          </div>
       </div>
-      <div>
-         @if(!isset($pdf))
-         <a href="#"
-            class="btn btn-success">
-         <i class="bx bx-money"></i>
-         Add Invoice
-         </a>
-         <a href="{{ route('booking.pdf', $booking->id) }}"
-            class="btn btn-primary">
-         <i class="bx bx-download"></i>
-         Download PDF
-         </a>
-         <a href="{{ route('booking.index') }}"
-            class="btn btn-secondary">
-         Back
-         </a>
-         <a href="{{ route('booking.edit',$booking->id) }}"
-            class="btn btn-primary">
-         Edit Booking
-         </a>
+      @if(!isset($pdf))
+      <div class="kp-actions">
+         @can('booking-edit')
+         <a class="kp-act" href="{{ route('booking.edit', $booking->id) }}"><i class="bx bx-edit-alt"></i>Edit</a>
+         @endcan
+         <a class="kp-act" href="{{ route('booking.pdf', $booking->id) }}"><i class="bx bx-download"></i>PDF</a>
+         <a class="kp-act {{ $phone ? '' : 'disabled' }}" href="{{ $phone ? 'tel:' . $phone : '#' }}"><i class="bx bx-phone"></i>Call client</a>
+         <a class="kp-act" href="{{ route('booking.index') }}"><i class="bx bx-list-ul"></i>All bookings</a>
+      </div>
+      @endif
+   </div>
+
+   {{-- ================= KEY NUMBERS ================= --}}
+   <div class="kp-facts">
+      <div class="kp-fact">
+         <div class="l">Agreement value</div>
+         <div class="v kp-money">{{ $inr($booking->agreement_value) }}</div>
+         <div class="s">Booking amount {{ $inr($booking->booking_amount) }}</div>
+      </div>
+      <div class="kp-fact">
+         <div class="l">Brokerage</div>
+         <div class="v">{{ $pct($booking->total_brokerage_percent) }}</div>
+         <div class="s">Revenue {{ $inr($booking->current_effective_amount) }}</div>
+      </div>
+      <div class="kp-fact">
+         <div class="l">Final revenue</div>
+         <div class="v kp-money">{{ $inr($booking->final_revenue) }}</div>
+         <div class="s">After kicker and passback</div>
+      </div>
+      <div class="kp-fact">
+         <div class="l">Pending collection</div>
+         <div class="v kp-money" style="{{ $pendingColl > 0 ? 'color:#b42318' : '' }}">{{ $inr($pendingColl) }}</div>
+         <div class="s">Invoiced, not yet received</div>
+      </div>
+   </div>
+
+   {{-- ================= COLLECTION PROGRESS ================= --}}
+   <div class="kp-panel">
+      <div class="kp-panel-h">
+         <h2><i class="bx bx-wallet"></i> Collection</h2>
+         <span class="kp-note">{{ $invoicedShare }}% of brokerage invoiced</span>
+      </div>
+      <div class="kp-panel-b">
+         @if($grandTotal > 0)
+         <div class="kp-bar" role="img" aria-label="Received {{ $share($received) }}%, TDS {{ $share($totalTds) }}%, pending {{ $share($pendingColl) }}%">
+            <span style="width: {{ $share($received) }}%; background: #1a7f3c"></span>
+            <span style="width: {{ $share($totalTds) }}%; background: var(--kp-gold)"></span>
+            <span style="width: {{ $share($pendingColl) }}%; background: #f0b4ae"></span>
+         </div>
+         <div class="kp-legend">
+            <span><i style="background:#1a7f3c"></i>Received {{ $inr($received) }}</span>
+            <span><i style="background:var(--kp-gold)"></i>TDS {{ $inr($totalTds) }}</span>
+            <span><i style="background:#f0b4ae"></i>Pending {{ $inr($pendingColl) }}</span>
+         </div>
+         <div class="bkv-bar-line mt-2">
+            <span>Grand invoice (incl. GST) <b>{{ $inr($grandTotal) }}</b></span>
+            <span>Settled brokerage <b>{{ $inr($settledBrokerage) }}</b></span>
+         </div>
+         @else
+         <div class="kp-empty">No invoice raised yet. Add one from the booking list (⋮ menu, Add Payment).</div>
          @endif
       </div>
    </div>
-   {{-- ================= PAGE INFO BAR ================= --}}
-   <div class="card mb-4">
-      <div class="row mb-4">
-         <div class="col-lg-3 col-md-6">
-            <div class="card border-start border-primary border-4">
-               <div class="card-body">
-                  <small class="text-muted">Agreement Value</small>
-                  <h4 class="mt-2 mb-0 text-primary">
-                     ₹ {{ number_format($booking->agreement_value ?? 0,2) }}
-                  </h4>
-               </div>
-            </div>
-         </div>
-         <div class="col-lg-3 col-md-6">
-            <div class="card border-start border-success border-4">
-               <div class="card-body">
-                  <small class="text-muted">Final Revenue</small>
-                  <h4 class="mt-2 mb-0 text-success">
-                     ₹ {{ number_format($booking->final_revenue ?? 0,2) }}
-                  </h4>
-               </div>
-            </div>
-         </div>
-         <div class="col-lg-3 col-md-6">
-            <div class="card border-start border-info border-4">
-               <div class="card-body">
-                  <small class="text-muted">Grand Invoice</small>
-                  <h4 class="mt-2 mb-0 text-info">
-                     ₹ {{ number_format($booking->total_grand_invoice_amount ?? 0,2) }}
-                  </h4>
-               </div>
-            </div>
-         </div>
-         <div class="col-lg-3 col-md-6">
-            <div class="card border-start border-danger border-4">
-               <div class="card-body">
-                  <small class="text-muted">Pending Brokerage</small>
-                  <h4 class="mt-2 mb-0 text-danger">
-                     ₹ {{ number_format($booking->pending_brokerage_amount ?? 0,2) }}
-                  </h4>
-               </div>
-            </div>
+
+   <div class="bkv-cols">
+      {{-- ================= BOOKING DETAILS ================= --}}
+      <div class="kp-panel">
+         <div class="kp-panel-h"><h2><i class="bx bx-detail"></i> Booking details</h2></div>
+         <div class="kp-panel-b">
+            <dl class="kp-fields one">
+               <div class="kp-field"><dt>Client</dt><dd>{{ $booking->client_name }}</dd></div>
+               <div class="kp-field"><dt>Client contact</dt>
+                  <dd class="{{ $phone ? '' : 'empty' }}">@if($phone)<a href="tel:{{ $phone }}">{{ $phone }}</a>@else Not added @endif</dd></div>
+               <div class="kp-field"><dt>Booking date</dt><dd>{{ $date($booking->booking_date) }}</dd></div>
+               <div class="kp-field"><dt>Lead source</dt><dd class="{{ $booking->lead_source ? '' : 'empty' }}">{{ $booking->lead_source ?: 'Not added' }}</dd></div>
+               <div class="kp-field"><dt>Project</dt><dd>{{ optional($booking->project)->name ?? '—' }}</dd></div>
+               <div class="kp-field"><dt>Developer</dt><dd>{{ optional($booking->developer)->name ?? '—' }}</dd></div>
+               <div class="kp-field"><dt>Unit</dt><dd class="{{ $unit ? '' : 'empty' }}">{{ $unit ?: 'Not added' }}</dd></div>
+               <div class="kp-field"><dt>Registration</dt>
+                  <dd>{{ $booking->registration_confirm ? 'Done' . ($booking->registration_date ? ' on ' . $date($booking->registration_date) : '') : 'Not yet' }}</dd></div>
+               @if($booking->remark)
+               <div class="kp-field"><dt>Remark</dt><dd>{{ $booking->remark }}</dd></div>
+               @endif
+            </dl>
          </div>
       </div>
-   </div>
-   <div class="card mt-4">
-        <div class="card-header bg-label-primary">
-         <h5 class="mb-0">
-            <i class="bx bx-detail"></i>
-            Booking Details
-         </h5>
-      </div>
-      <div class="card-body">
-         <div class="row">
-            <!-- Left Column -->
-            <div class="col-md-6">
-               <table class="table table-bordered table-sm">
-                  <tr>
-                     <th width="40%">Booking ID</th>
-                     <td>#{{ $booking->id }}</td>
-                  </tr>
-                  <tr>
-                     <th>Booking Date</th>
-                     <td>{{ $booking->booking_date }}</td>
-                  </tr>
-                  <tr>
-                     <th>Booking Status</th>
-                     <td>
-                        @if($booking->booking_confirm=='approved')
-                        <span class="badge bg-success">Approved</span>
-                        @elseif($booking->booking_confirm=='cancelled')
-                        <span class="badge bg-danger">Cancelled</span>
-                        @else
-                        <span class="badge bg-warning">Pending</span>
-                        @endif
-                     </td>
-                  </tr>
-                  <tr>
-                     <th>Lead Source</th>
-                     <td>{{ $booking->lead_source ?? '-' }}</td>
-                  </tr>
-                  <tr>
-                     <th>Client Name</th>
-                     <td>{{ $booking->client_name }}</td>
-                  </tr>
-                  <tr>
-                     <th>Client Contact</th>
-                     <td>{{ $booking->client_contact }}</td>
-                  </tr>
-               </table>
+
+      <div>
+         {{-- ================= TEAM ================= --}}
+         <div class="kp-panel">
+            <div class="kp-panel-h">
+               <h2><i class="bx bx-group"></i> Team</h2>
+               <span class="kp-note">{{ $saved ? 'At the time of booking' : 'Current reporting line' }}</span>
             </div>
-            <!-- Right Column -->
-            <div class="col-md-6">
-               <table class="table table-bordered table-sm">
-                  <tr>
-                     <th width="40%">Project</th>
-                     <td>{{ optional($booking->project)->name }}</td>
-                  </tr>
-                  <tr>
-                     <th>Developer</th>
-                     <td>{{ optional($booking->developer)->name }}</td>
-                  </tr>
-                  <tr>
-                     <th>Sales Manager</th>
-                     <td>{{ optional($booking->user)->name }}</td>
-                  </tr>
-                  <tr>
-                     <th>Team Leader</th>
-                     <td>{{ optional(optional($booking->user)->reportingManager)->name ?? '-' }}</td>
-                  </tr>
-                  <tr>
-                     <th>Sr. Team Leader</th>
-                     <td>{{ optional(optional(optional($booking->user)->reportingManager)->reportingManager)->name ?? '-' }}</td>
-                  </tr>
-                  <tr>
-                     <th>Cluster Head</th>
-                     <td>
-                        {{
-                        optional(
-                        optional(
-                        optional(optional($booking->user)->reportingManager)
-                        ->reportingManager
-                        )->reportingManager
-                        )->name ?? '-'
-                        }}
-                     </td>
-                  </tr>
-               </table>
-            </div>
-         </div>
-      </div>
-    </div>
-   <div class="card mt-4">
-      <div class="card-header bg-label-primary">
-         <h5 class="mb-0">
-            <i class="bx bx-line-chart"></i>
-            Brokerage Summary
-         </h5>
-      </div>
-      <div class="card-body">
-         <div class="row">
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">Agreement Value</label>
-               <div>
-                  ₹ {{ number_format($booking->agreement_value ?? 0,2) }}
-               </div>
-            </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">Base Brokerage %</label>
-               <div>
-                  {{ number_format($booking->base_brokerage_percent ?? 0,2) }}%
-               </div>
-            </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">Site Increment %</label>
-               <div>
-                  {{ number_format(($booking->site_ladder_percent ?? 0)-($booking->base_brokerage_percent ?? 0),2) }}%
-               </div>
-            </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">AOP %</label>
-               <div>
-                  {{ number_format($booking->aop_ladder_percent ?? 0,2) }}%
-               </div>
-            </div>
-         </div>
-         <hr>
-         <div class="row">
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">Total Brokerage %</label>
-               <div class="text-primary fw-bold">
-                  {{ number_format($booking->total_brokerage_percent ?? 0,2) }}%
-               </div>
-            </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">Revenue</label>
-               <div>
-                  ₹ {{ number_format($booking->current_effective_amount ?? 0,2) }}
-               </div>
-            </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">Additional Kicker</label>
-               <div>
-                  ₹ {{ number_format($booking->additional_kicker ?? 0,2) }}
-               </div>
-            </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">Passback</label>
-               <div>
-                  ₹ {{ number_format($booking->passback ?? 0,2) }}
-               </div>
-            </div>
-         </div>
-         <hr>
-         <div class="row">
-            <div class="col-md-4">
-               <label class="form-label fw-bold text-success">
-               Final Revenue
-               </label>
-               <h4 class="text-success">
-                  ₹ {{ number_format($booking->final_revenue ?? 0,2) }}
-               </h4>
-            </div>
-         </div>
-      </div>
-   </div>
-   <div class="card mt-4">
-      <div class="card-header bg-label-primary d-flex justify-content-between align-items-center">
-         <h5 class="mb-0">
-            <i class="bx bx-receipt text-primary"></i>
-            Invoice History
-         </h5>
-         <span class="badge bg-primary">
-         {{ $booking->brokeragePayments->count() }} Invoice(s)
-         </span>
-      </div>
-      <div class="card-body">
-         <div class="row mb-4">
-            <div class="col-md-2">
-               <strong>Total Invoice %</strong><br>
-               {{ number_format($booking->total_invoice_percent,2) }}%
-            </div>
-            <div class="col-md-2">
-               <strong>Invoice Amount</strong><br>
-               ₹ {{ number_format($booking->total_invoice_amount,2) }}
-            </div>
-            <div class="col-md-2">
-               <strong>Total GST</strong><br>
-               ₹ {{ number_format($booking->total_gst_amount,2) }}
-            </div>
-            <div class="col-md-2">
-               <strong>Grand Invoice</strong><br>
-               ₹ {{ number_format($booking->total_grand_invoice_amount,2) }}
-            </div>
-            <div class="col-md-2">
-               <strong>Actual Receipt</strong><br>
-               ₹ {{ number_format($booking->total_actual_receipt_amount,2) }}
-            </div>
-            <div class="col-md-2">
-               <strong>Pending Collection</strong><br>
-               <span class="text-danger fw-bold">
-               ₹ {{ number_format($booking->pending_collection_amount,2) }}
-               </span>
-            </div>
-         </div>
-         <div class="table-responsive">
-            <table class="table table-bordered table-hover">
-               <thead class="table-light">
-                  <tr>
-                     <th>Invoice No.</th>
-                     <th>Type</th>
-                     <th>%</th>
-                     <th>Invoice</th>
-                     <th>GST</th>
-                     <th>Grand</th>
-                     <th>Actual Receipt</th>
-                     <th>Bank Receipt</th>
-                     <th>TDS</th>
-                     <th>Pending</th>
-                     <th>Status</th>
-                     <th>Date</th>
-                  </tr>
-               </thead>
-               <tbody>
-                  @foreach($booking->brokeragePayments as $payment)
-                  @php
-                  $grand = $payment->invoice_amount + $payment->total_gst_amount;
-                  $pending = max(
-                  0,
-                  $grand - (
-                  $payment->actual_receipt_amount +
-                  $payment->tds_amount
-                  )
-                  );
-                  @endphp
-                  <tr>
-                     <td>{{ $payment->invoice_number ?: '-' }}</td>
-                     <td>{{ ucfirst(str_replace('_',' ',$payment->invoice_type)) }}</td>
-                     <td>
-                        @if($payment->invoice_percent>0)
-                        {{ number_format($payment->invoice_percent,2) }}%
-                        @else
-                        Additional
-                        @endif
-                     </td>
-                     <td>₹ {{ number_format($payment->invoice_amount,2) }}</td>
-                     <td>₹ {{ number_format($payment->total_gst_amount,2) }}</td>
-                     <td>₹ {{ number_format($grand,2) }}</td>
-                     <td>₹ {{ number_format($payment->actual_receipt_amount,2) }}</td>
-                     <td>₹ {{ number_format($payment->bank_received_amount,2) }}</td>
-                     <td>₹ {{ number_format($payment->tds_amount,2) }}</td>
-                     <td>
-                        <span class="{{ $pending>0 ? 'text-danger':'text-success' }} fw-bold">
-                        ₹ {{ number_format($pending,2) }}
-                        </span>
-                     </td>
-                     <td>
-                        <span class="badge bg-{{ $payment->status=='received' ? 'success' : ($payment->status=='partial' ? 'warning' : 'secondary') }}">
-                        {{ ucfirst($payment->status) }}
-                        </span>
-                     </td>
-                     <td>{{ $payment->invoice_date }}</td>
-                  </tr>
+            <div class="kp-panel-b">
+               <ul class="kp-list">
+                  @foreach([['Sales manager (FOS)', $sales], ['Team leader', $tl], ['Sr. team leader', $srTl], ['Cluster head', $ch]] as [$label, $person])
+                  <li>
+                     <div class="ic">{{ $person ? F::initials($person->name) : '–' }}</div>
+                     <div class="bd">
+                        <div class="t">{{ $person->name ?? '—' }}</div>
+                        <div class="m">{{ $label }}</div>
+                     </div>
+                  </li>
                   @endforeach
-               </tbody>
-            </table>
+               </ul>
+            </div>
          </div>
-      </div>
-   </div>
-   <div class="card mt-4">
-      <div class="card-header bg-label-info">
-         <h5 class="mb-0">
-            <i class="bx bx-receipt"></i>
-            Invoice Summary
-         </h5>
-      </div>
-      <div class="card-body">
-         <div class="row">
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">
-               Total Invoice %
-               </label>
-               <div class="text-primary fw-bold">
-                  {{ number_format($booking->total_invoice_percent ?? 0,2) }}%
-               </div>
-            </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">
-               Invoice Amount
-               </label>
-               <div>
-                  ₹ {{ number_format($booking->total_invoice_amount ?? 0,2) }}
-               </div>
-            </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">
-               GST Amount
-               </label>
-               <div>
-                  ₹ {{ number_format($booking->total_gst_amount ?? 0,2) }}
-               </div>
-            </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">
-               Grand Invoice
-               </label>
-               <div class="fw-bold text-success">
-                  ₹ {{ number_format($booking->total_grand_invoice_amount ?? 0,2) }}
-               </div>
+
+         {{-- ================= BROKERAGE ================= --}}
+         <div class="kp-panel">
+            <div class="kp-panel-h"><h2><i class="bx bx-line-chart"></i> Brokerage</h2></div>
+            <div class="kp-panel-b">
+               <ul class="bkv-stmt">
+                  <li><span>Base brokerage</span><span>{{ $pct($booking->base_brokerage_percent) }}</span></li>
+                  <li><span>+ Site ladder</span><span>{{ $pct($booking->site_ladder_percent) }}</span></li>
+                  <li><span>+ AOP ladder</span><span>{{ $pct($booking->aop_ladder_percent) }}</span></li>
+                  <li><span><b>Total brokerage</b></span><span>{{ $pct($booking->total_brokerage_percent) }}</span></li>
+                  <li><span>Revenue on {{ $inr($booking->agreement_value) }}</span><span>{{ $inr($booking->current_effective_amount) }}</span></li>
+                  <li class="sub"><span>+ Additional kicker</span><span>{{ $inr($booking->additional_kicker) }}</span></li>
+                  <li class="sub"><span>− Passback</span><span class="{{ (float) $booking->passback > 0 ? 'minus' : '' }}">{{ $inr($booking->passback) }}</span></li>
+                  <li class="total"><span>Final revenue</span><span>{{ $inr($booking->final_revenue) }}</span></li>
+               </ul>
             </div>
          </div>
       </div>
    </div>
-   <div class="card mt-4">
-      <div class="card-header d-flex bg-label-primary justify-content-between align-items-center">
-         <h5 class="mb-0">
-            Credit Notes
-         </h5>
-         <span class="badge bg-label-danger">
-         {{ $payments->whereNotNull('credit_note_number')->count() }}
-         Credit Notes
-         </span>
+
+   {{-- ================= INVOICES ================= --}}
+   <div class="kp-panel">
+      <div class="kp-panel-h">
+         <h2><i class="bx bx-receipt"></i> Invoices</h2>
+         <span class="kp-note">{{ $payments->count() }} {{ \Illuminate\Support\Str::plural('invoice', $payments->count()) }} · {{ $pct($booking->total_invoice_percent) }} invoiced</span>
       </div>
-      <div class="card-body p-0">
-         <div class="table-responsive">
-            <table class="table table-bordered table-hover mb-0">
-               <thead class="table-light">
-                  <tr>
-                     <th>Credit Note No</th>
-                     <th>Date</th>
-                     <th>Invoice No</th>
-                     <th>Reason</th>
-                     <th>Invoice Amount</th>
-                     <th>GST</th>
-                     <th>Grand Total</th>
-                     <th>Bank Receipt</th>
-                     <th>TDS</th>
-                     <th>Status</th>
-                  </tr>
-               </thead>
-               <tbody>
-                  @php
-                  $creditNotes = $payments->filter(function($payment){
-                  return !empty($payment->credit_note_number);
-                  });
-                  @endphp
-                  @forelse($creditNotes as $payment)
-                  <tr>
-                     <td>
-                        <strong>
-                        {{ $payment->credit_note_number }}
-                        </strong>
-                     </td>
-                     <td>
-                        {{ optional($payment->credit_note_date)->format('d M Y') }}
-                     </td>
-                     <td>
-                        {{ $payment->invoice_number ?? '-' }}
-                     </td>
-                     <td>
-                        {{ $payment->credit_note_reason ?? '-' }}
-                     </td>
-                     <td>
-                        ₹ {{ number_format($payment->invoice_amount,2) }}
-                     </td>
-                     <td>
-                        ₹ {{ number_format($payment->total_gst_amount,2) }}
-                     </td>
-                     <td>
-                        ₹ {{ number_format(
-                        $payment->invoice_amount +
-                        $payment->total_gst_amount,
-                        2
-                        ) }}
-                     </td>
-                     <td>
-                        ₹ {{ number_format($payment->bank_received_amount,2) }}
-                     </td>
-                     <td>
-                        ₹ {{ number_format($payment->tds_amount,2) }}
-                     </td>
-                     <td>
-                        @if($payment->status=='received')
-                        <span class="badge bg-success">
-                        Received
-                        </span>
-                        @elseif($payment->status=='partial')
-                        <span class="badge bg-warning">
-                        Partial
-                        </span>
-                        @else
-                        <span class="badge bg-danger">
-                        Pending
-                        </span>
-                        @endif
-                     </td>
-                  </tr>
-                  @empty
-                  <tr>
-                     <td colspan="10" class="text-center text-muted py-4">
-                        No Credit Notes Found
-                     </td>
-                  </tr>
-                  @endforelse
-               </tbody>
-            </table>
-         </div>
-      </div>
-      <div class="row mb-3">
-      <div class="col-md-3">
-         <div class="card border-start border-danger border-4">
-            <div class="card-body">
-               <small>Total Credit Notes</small>
-               <h4>
-                  {{ $creditNotes->count() }}
-               </h4>
-            </div>
-         </div>
-      </div>
-      <div class="col-md-3">
-         <div class="card border-start border-warning border-4">
-            <div class="card-body">
-               <small>Total Credit Amount</small>
-               <h4>
-                  ₹ {{ number_format(
-                  $creditNotes->sum('invoice_amount'),
-                  2
-                  ) }}
-               </h4>
-            </div>
-         </div>
-      </div>
-   </div>
-   </div>
-   
-   <div class="card mt-4">
-      <div class="card-header bg-label-success">
-         <h5 class="mb-0">
-            <i class="bx bx-wallet"></i>
-            Collection Summary
-         </h5>
-      </div>
-      <div class="card-body">
-         <div class="row">
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">
-               Actual Receipt
-               </label>
-               <div>
-                  ₹ {{ number_format($booking->total_actual_receipt_amount ?? 0,2) }}
-               </div>
-               <small class="text-muted">
-               Amount received from Developer (Including GST)
-               </small>
-            </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">
-               Bank Receipt
-               </label>
-               <div>
-                  ₹ {{ number_format($booking->total_received_amount ?? 0,2) }}
-               </div>
-               <small class="text-muted">
-               Amount credited to Bank (Excluding GST)
-               </small>
-            </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">
-               TDS Deducted
-               </label>
-               <div>
-                  ₹ {{ number_format(
-                  \App\Models\BookingBrokeragePayment::where('booking_id',$booking->id)->sum('tds_amount'),
-                  2
-                  ) }}
-               </div>
-               <small class="text-muted">
-               Deducted by Developer
-               </small>
-            </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">
-               Pending Collection
-               </label>
-               <div class="fw-bold text-danger">
-                  ₹ {{ number_format($booking->pending_collection_amount ?? 0,2) }}
-               </div>
-               <small class="text-muted">
-               Grand Invoice − (Actual Receipt + TDS)
-               </small>
-            </div>
-         </div>
-         <hr>
-         <div class="row">
-            <div class="col-md-3">
-               <label class="form-label fw-bold">
-               Payment Status
-               </label>
-               <div>
-                  @if($booking->payment_status=='completed')
-                  <span class="badge bg-success">Completed</span>
-                  @elseif($booking->payment_status=='partial')
-                  <span class="badge bg-warning">Partial</span>
-                  @else
-                  <span class="badge bg-danger">Pending</span>
-                  @endif
-               </div>
-            </div>
-         </div>
-      </div>
-   </div>
-   <div class="card mt-4">
-      <div class="card-header bg-label-warning">
-         <h5 class="mb-0">
-            <i class="bx bx-money"></i>
-            Brokerage Settlement
-         </h5>
-      </div>
-      <div class="card-body">
+      <div class="kp-panel-b">
+         @forelse($payments as $payment)
          @php
-         $totalTDS = \App\Models\BookingBrokeragePayment::where(
-         'booking_id',
-         $booking->id
-         )->sum('tds_amount');
-         $settledBrokerage =
-         ($booking->total_received_amount ?? 0)
-         + $totalTDS;
+            $grand = (float) $payment->invoice_amount + (float) $payment->total_gst_amount;
+            $due = max(0, $grand - ((float) $payment->actual_receipt_amount + (float) $payment->tds_amount));
+            $chip = ['received' => 'ok', 'partial' => 'warn'][$payment->status] ?? 'bad';
+            $chipText = ['received' => 'Received', 'partial' => 'Part received', 'invoice_raised' => 'Awaiting payment'][$payment->status] ?? ucfirst(str_replace('_', ' ', (string) $payment->status));
          @endphp
-         <div class="row">
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">
-               Final Revenue
-               </label>
-               <div class="text-primary fw-bold">
-                  ₹ {{ number_format($booking->final_revenue ?? 0,2) }}
+         <div class="bkv-inv">
+            <div class="bkv-inv-top">
+               <div style="min-width:0">
+                  <div class="t">{{ $payment->invoice_number ?: 'No invoice number' }}</div>
+                  <div class="m">
+                     {{ ucfirst(str_replace('_', ' ', $payment->invoice_type ?? 'invoice')) }}
+                     · {{ (float) $payment->invoice_percent > 0 ? $pct($payment->invoice_percent) : 'Additional' }}
+                     · {{ $date($payment->invoice_date) }}
+                  </div>
+               </div>
+               <div class="r">
+                  <div class="amt">{{ $inr($grand) }}</div>
+                  <span class="kp-chip {{ $chip }}">{{ $chipText }}</span>
                </div>
             </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">
-               Settled Brokerage
-               </label>
-               <div class="text-success fw-bold">
-                  ₹ {{ number_format($settledBrokerage,2) }}
-               </div>
-               <small class="text-muted">
-               Bank Receipt + TDS
-               </small>
+            <div class="bkv-inv-grid">
+               <div><div class="l">Invoice</div><div class="v">{{ $inr($payment->invoice_amount) }}</div></div>
+               <div><div class="l">GST</div><div class="v">{{ $inr($payment->total_gst_amount) }}</div></div>
+               <div><div class="l">Received</div><div class="v">{{ $inr($payment->actual_receipt_amount) }}</div></div>
+               <div><div class="l">In bank</div><div class="v">{{ $inr($payment->bank_received_amount) }}</div></div>
+               <div><div class="l">TDS</div><div class="v">{{ $inr($payment->tds_amount) }}</div></div>
+               <div><div class="l">Pending</div><div class="v {{ $due > 0 ? 'due' : '' }}">{{ $inr($due) }}</div></div>
             </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">
-               Pending Brokerage %
-               </label>
-               <div>
-                  {{ number_format($booking->pending_brokerage_percent ?? 0,2) }}%
-               </div>
-            </div>
-            <div class="col-md-3 mb-3">
-               <label class="form-label fw-bold">
-               Pending Brokerage
-               </label>
-               <div class="text-danger fw-bold">
-                  ₹ {{ number_format($booking->pending_brokerage_amount ?? 0,2) }}
-               </div>
-            </div>
+            @if($payment->credit_note_number)
+            <div class="bkv-inv-note"><i class="bx bx-error-circle"></i> Credit note {{ $payment->credit_note_number }} · {{ $date($payment->credit_note_date) }}{{ $payment->credit_note_reason ? ' · ' . $payment->credit_note_reason : '' }}</div>
+            @endif
          </div>
+         @empty
+         <div class="kp-empty">No invoices yet.</div>
+         @endforelse
+
+         @if($payments->count())
+         <ul class="bkv-stmt mt-2">
+            <li><span>Invoice amount</span><span>{{ $inr($booking->total_invoice_amount) }}</span></li>
+            <li><span>GST</span><span>{{ $inr($booking->total_gst_amount) }}</span></li>
+            <li class="total"><span>Grand invoice</span><span>{{ $inr($booking->total_grand_invoice_amount) }}</span></li>
+         </ul>
+         @endif
       </div>
    </div>
-   <div class="card mt-4">
-      <div class="card-header bg-label-primary">
-         <h5>Payment Timeline</h5>
+
+   {{-- ================= CREDIT NOTES (only when there are any) ================= --}}
+   @if($creditNotes->count())
+   <div class="kp-panel">
+      <div class="kp-panel-h">
+         <h2><i class="bx bx-error-circle"></i> Credit notes</h2>
+         <span class="kp-note">{{ $creditNotes->count() }} · {{ $inr($creditNotes->sum('invoice_amount')) }}</span>
       </div>
-      <div class="card-body">
-         <div class="timeline">
-            <!-- Booking Created -->
-            <div class="timeline-item">
-               <div class="timeline-marker bg-primary"></div>
-               <div class="timeline-content">
-                  <h6>Booking Created</h6>
-                  <small>{{ $booking->booking_date }}</small>
-                  <p>
-                     Agreement :
-                     ₹{{ number_format($booking->agreement_value,2) }}
-                     <br>
-                     Brokerage :
-                     {{ number_format($booking->total_brokerage_percent,2) }}%
-                  </p>
+      <div class="kp-panel-b">
+         <ul class="kp-list">
+            @foreach($creditNotes as $payment)
+            <li>
+               <div class="ic"><i class="bx bx-receipt"></i></div>
+               <div class="bd">
+                  <div class="t">{{ $payment->credit_note_number }}</div>
+                  <div class="m">{{ $date($payment->credit_note_date) }} · against {{ $payment->invoice_number ?: '—' }}{{ $payment->credit_note_reason ? ' · ' . $payment->credit_note_reason : '' }}</div>
                </div>
-            </div>
-            @foreach($timeline as $payment)
-            <div class="timeline-item">
-               <div class="timeline-marker bg-success"></div>
-               <div class="timeline-content">
-                  <h6>
-                     {{ ucfirst(str_replace('_',' ',$payment->invoice_type)) }}
-                  </h6>
-                  <small>{{ $payment->invoice_date }}</small>
-                  <p>
-                     Invoice :
-                     ₹{{ number_format($payment->invoice_amount,2) }}
-                     <br>
-                     GST :
-                     ₹{{ number_format($payment->total_gst_amount,2) }}
-                     <br>
-                     Grand :
-                     ₹{{ number_format($payment->invoice_amount+$payment->total_gst_amount,2) }}
-                     <br>
-                     Actual Receipt :
-                     ₹{{ number_format($payment->actual_receipt_amount,2) }}
-                     <br>
-                     Bank Receipt :
-                     ₹{{ number_format($payment->bank_received_amount,2) }}
-                     <br>
-                     TDS :
-                     ₹{{ number_format($payment->tds_amount,2) }}
-                  </p>
+               <div class="r">
+                  <div class="fw-bold">{{ $inr((float) $payment->invoice_amount + (float) $payment->total_gst_amount) }}</div>
+                  <div class="m">incl. GST</div>
                </div>
-            </div>
+            </li>
             @endforeach
+         </ul>
+      </div>
+   </div>
+   @endif
+
+   <div class="bkv-cols">
+      {{-- ================= SETTLEMENT ================= --}}
+      <div class="kp-panel">
+         <div class="kp-panel-h"><h2><i class="bx bx-money"></i> Settlement</h2></div>
+         <div class="kp-panel-b">
+            <ul class="bkv-stmt">
+               <li><span>Received from developer (incl. GST)</span><span>{{ $inr($booking->total_actual_receipt_amount) }}</span></li>
+               <li><span>Credited to bank (excl. GST)</span><span>{{ $inr($booking->total_received_amount) }}</span></li>
+               <li><span>TDS deducted by developer</span><span>{{ $inr($totalTds) }}</span></li>
+               <li><span>Settled brokerage (bank + TDS)</span><span>{{ $inr($settledBrokerage) }}</span></li>
+               <li><span>Brokerage not yet invoiced</span><span>{{ $pct($booking->pending_brokerage_percent) }}</span></li>
+               <li><span>Brokerage not yet settled (final revenue − settled)</span><span>{{ $inr($booking->pending_brokerage_amount) }}</span></li>
+               <li class="total"><span>Pending collection</span><span>{{ $inr($booking->pending_collection_amount) }}</span></li>
+            </ul>
+         </div>
+      </div>
+
+      {{-- ================= TIMELINE ================= --}}
+      <div class="kp-panel">
+         <div class="kp-panel-h"><h2><i class="bx bx-time-five"></i> Timeline</h2></div>
+         <div class="kp-panel-b pt-3">
+            <ul class="kp-timeline">
+               <li class="{{ $timeline->isEmpty() ? 'now' : '' }}">
+                  <div class="t">Booked</div>
+                  <div class="m">{{ $date($booking->booking_date) }} · {{ $inr($booking->agreement_value) }} at {{ $pct($booking->total_brokerage_percent) }}</div>
+               </li>
+               @foreach($timeline as $payment)
+               <li class="{{ $loop->last ? 'now' : '' }}">
+                  <div class="t">{{ ucfirst(str_replace('_', ' ', $payment->invoice_type ?? 'invoice')) }} {{ $payment->invoice_number }}</div>
+                  <div class="m">
+                     {{ $date($payment->invoice_date) }} · invoiced {{ $inr((float) $payment->invoice_amount + (float) $payment->total_gst_amount) }}
+                     · received {{ $inr($payment->actual_receipt_amount) }}
+                     @if((float) $payment->tds_amount > 0) · TDS {{ $inr($payment->tds_amount) }} @endif
+                  </div>
+               </li>
+               @endforeach
+            </ul>
          </div>
       </div>
    </div>
- 
 </div>
 @endsection
