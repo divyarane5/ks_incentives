@@ -772,7 +772,7 @@
     (function () {
         var saved = {};
         try {
-            saved = JSON.parse(sessionStorage.getItem(RS_BOOKING_FILTERS_KEY) || '{}') || {};
+            saved = JSON.parse(localStorage.getItem(RS_BOOKING_FILTERS_KEY) || '{}') || {};
         } catch (e) {
             saved = {};
         }
@@ -807,7 +807,7 @@
             values[id] = rsFilterVal(id);
         });
         try {
-            sessionStorage.setItem(RS_BOOKING_FILTERS_KEY, JSON.stringify(values));
+            localStorage.setItem(RS_BOOKING_FILTERS_KEY, JSON.stringify(values));
         } catch (e) {}
     }
 
@@ -938,14 +938,15 @@
         }
         rsCountFilters();
         if (!found && $.fn.DataTable.isDataTable('#booking-datatable')) {
-            // Saved choice no longer exists: show the list without it.
-            $('#booking-datatable').DataTable().ajax.reload();
+            // Saved choice no longer exists: show the list without it,
+            // staying on the same page.
+            $('#booking-datatable').DataTable().ajax.reload(null, false);
         }
     }
 
     $(document).on('click', '#clearBookingFilters', function () {
         try {
-            sessionStorage.removeItem(RS_BOOKING_FILTERS_KEY);
+            localStorage.removeItem(RS_BOOKING_FILTERS_KEY);
         } catch (e) {}
         if ($.fn.DataTable.isDataTable('#booking-datatable')) {
             $('#booking-datatable').DataTable().state.clear();
@@ -976,9 +977,10 @@
             responsive: false,
             order: [[0, 'desc']],
 
-            // Remember page, sort, rows per page and search for this tab
+            // Remember page, sort, rows per page and search across tabs
+            // (a booking opened in a new tab comes back to the same page)
             stateSave: true,
-            stateDuration: -1,
+            stateDuration: 0,
 
             // Wait until typing pauses before searching (one request, not one per key)
             searchDelay: 500,
