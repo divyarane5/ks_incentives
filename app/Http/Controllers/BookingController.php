@@ -27,7 +27,8 @@ class BookingController extends Controller
     use UserHierarchyTrait; // ✅ MUST ADD THIS
     function __construct()
     {
-        $this->middleware('permission:booking-view', ['only' => ['index']]);
+        $this->middleware('permission:booking-view', ['only' => ['index', 'show', 'export']]);
+        $this->middleware('permission:booking-send-mail', ['only' => ['sendBookingMail']]);
         $this->middleware('permission:booking-create', ['only' => ['create','store']]);
         $this->middleware('permission:booking-edit', ['only' => ['edit','update']]);
         $this->middleware('permission:booking-delete', ['only' => ['destroy']]);
@@ -42,151 +43,38 @@ class BookingController extends Controller
     public function index(Request $request)
     {
         if ($request->ajax()) {
-            $user = auth()->user();
-
-            $query = Booking::withTrashed()
-                ->with([
-                    'project',
-                    'developer',
-                    'user.reportingManager.reportingManager.reportingManager'
-                ])
-                ->select('bookings.*');
-
-            // ✅ FULL ACCESS ROLES
-            if (!$user->hasAnyRole(['Super Admin', 'Admin', 'CRM', 'Accounts'])) {
-
-                $accessibleUserIds = $this->getAccessibleUserIds($user);
-
-                $query->whereIn('sales_user_id', $accessibleUserIds);
-            }
-
+            $query = $this->bookingListQuery($request);
             $data = $query;
 
-            /*
-            |--------------------------------------------------------------------------
-            | Filters
-            |--------------------------------------------------------------------------
-            */
-
-            if ($request->filled('project_id')) {
-                $query->where('project_id', $request->project_id);
-            }
-
-            if ($request->filled('developer_id')) {
-                $query->where('developer_id', $request->developer_id);
-            }
-            /*
-            |--------------------------------------------------------------------------
-            | Team Filters
-            |--------------------------------------------------------------------------
-            */
-
-            if ($request->filled('fos_id')) {
-
-                $query->where('sales_user_id', $request->fos_id);
-            }
-
-            if ($request->filled('tl_id')) {
-
-                $query->whereHas('user', function ($q) use ($request) {
-
-                    $q->where('reporting_manager_id', $request->tl_id);
-                });
-            }
-
-            if ($request->filled('srtl_id')) {
-
-                $query->whereHas('user.reportingManager', function ($q) use ($request) {
-
-                    $q->where('reporting_manager_id', $request->srtl_id);
-                });
-            }
-
-            if ($request->filled('ch_id')) {
-
-                $query->whereHas(
-                    'user.reportingManager.reportingManager',
-                    function ($q) use ($request) {
-
-                        $q->where('reporting_manager_id', $request->ch_id);
-                    }
-                );
-            }
-            if ($request->filled('lead_source')) {
-
-                $query->where(
-                    'lead_source',
-                    'like',
-                    '%'.$request->lead_source.'%'
-                );
-            }
-            if ($request->filled('booking_status')) {
-                $query->where('booking_confirm', $request->booking_status);
-            }
-
-            if ($request->filled('payment_status')) {
-                $query->where('payment_status', $request->payment_status);
-            }
-
-            if ($request->filled('booking_from')) {
-                $query->whereDate(
-                    'booking_date',
-                    '>=',
-                    $request->booking_from
-                );
-            }
-
-            if ($request->filled('booking_to')) {
-                $query->whereDate(
-                    'booking_date',
-                    '<=',
-                    $request->booking_to
-                );
-            }
-            if ($request->filled('agreement_min')) {
-
-                $query->where(
-                    'agreement_value',
-                    '>=',
-                    $request->agreement_min
-                );
-            }
-
-            if ($request->filled('agreement_max')) {
-
-                $query->where(
-                    'agreement_value',
-                    '<=',
-                    $request->agreement_max
-                );
-            }
             return DataTables::of($data)
                 ->filter(function ($query) use ($request) {
 
-                    if ($search = $request->input('search.value')) {
+                    $this->applyBookingSearch($query, $request->input('search.value'));
+                })
+                // Totals for the tiles at the top of the list (same filters and search)
+                ->withQuery('totals', function ($filtered) {
+                    $q = clone $filtered;
+                    $base = $q instanceof \Illuminate\Database\Eloquent\Builder ? $q->toBase() : $q;
+                    $row = $base->cloneWithout(['orders', 'limit', 'offset', 'columns'])
+                        ->cloneWithoutBindings(['order', 'select'])
+                        ->selectRaw("
+                            COUNT(*) as bookings,
+                            SUM(CASE WHEN bookings.booking_confirm = 'approved' THEN 1 ELSE 0 END) as approved,
+                            SUM(CASE WHEN bookings.booking_confirm = 'cancelled' THEN 1 ELSE 0 END) as cancelled,
+                            SUM(CASE WHEN bookings.booking_confirm <> 'cancelled' AND bookings.deleted_at IS NULL THEN bookings.agreement_value ELSE 0 END) as agreement,
+                            SUM(CASE WHEN bookings.booking_confirm <> 'cancelled' AND bookings.deleted_at IS NULL THEN bookings.final_revenue ELSE 0 END) as revenue,
+                            SUM(CASE WHEN bookings.booking_confirm <> 'cancelled' AND bookings.deleted_at IS NULL THEN bookings.pending_collection_amount ELSE 0 END) as pending_collection
+                        ")
+                        ->first();
 
-                        $query->where(function ($q) use ($search) {
-
-                            $q->where('bookings.id', 'like', "%{$search}%")
-                            ->orWhere('bookings.client_name', 'like', "%{$search}%")
-                            ->orWhere('bookings.client_contact', 'like', "%{$search}%")
-                            ->orWhere('bookings.lead_source', 'like', "%{$search}%")
-                            ->orWhere('bookings.booking_amount', 'like', "%{$search}%")
-                            ->orWhere('bookings.agreement_value', 'like', "%{$search}%")
-                            ->orWhere('bookings.total_brokerage_percent', 'like', "%{$search}%")
-
-                            // 🔥 IMPORTANT: relationships search
-                            ->orWhereHas('project', function ($q2) use ($search) {
-                                $q2->where('name', 'like', "%{$search}%");
-                            })
-
-                            ->orWhereHas('developer', function ($q3) use ($search) {
-                                $q3->where('name', 'like', "%{$search}%");
-                            });
-
-                        });
-                    }
-
+                    return [
+                        'bookings' => (int) ($row->bookings ?? 0),
+                        'approved' => (int) ($row->approved ?? 0),
+                        'cancelled' => (int) ($row->cancelled ?? 0),
+                        'agreement' => (float) ($row->agreement ?? 0),
+                        'revenue' => (float) ($row->revenue ?? 0),
+                        'pending_collection' => (float) ($row->pending_collection ?? 0),
+                    ];
                 })
                 ->addColumn('project_name', function ($row) {
                     return optional($row->project)->name ?? '-';
@@ -415,7 +303,15 @@ class BookingController extends Controller
 
                                 <i class="bx bx-money me-1"></i> Add Payment
                             </a>
-
+                            ' . (auth()->user()->can('booking-delete') ? '
+                            <div class="dropdown-divider"></div>
+                            <a class="dropdown-item text-danger rs-delete-booking" href="javascript:void(0)"
+                                data-url="' . route('booking.destroy', $row->id) . '"
+                                data-id="' . $row->id . '"
+                                data-client="' . e($row->client_name) . '"
+                                data-invoiced="' . ((float) $row->total_invoice_amount > 0 ? 1 : 0) . '">
+                                <i class="bx bx-trash me-1"></i> Delete
+                            </a>' : '') . '
                         </div>
                     </div>';
                 })
@@ -438,7 +334,17 @@ class BookingController extends Controller
             DeveloperBillingEntity::where('status',1)
             ->orderBy('entity_name')
             ->get();
-         return view('booking.index', compact('companyBanks','developerBillingEntities'));
+        // Financial years (April to March) from the first booking to today
+        $currentFy = now()->month >= 4 ? now()->year : now()->year - 1;
+        $firstDate = Booking::withTrashed()->min('booking_date');
+        $firstFy = $currentFy;
+        if ($firstDate) {
+            $first = \Carbon\Carbon::parse($firstDate);
+            $firstFy = min($currentFy, $first->month >= 4 ? $first->year : $first->year - 1);
+        }
+        $financialYears = range($currentFy, max($firstFy, $currentFy - 30));
+
+         return view('booking.index', compact('companyBanks','developerBillingEntities','financialYears'));
     }
 
     public function create()
@@ -492,8 +398,11 @@ class BookingController extends Controller
 
         $booking->save();
 
-        // Recalculate ladders
+        // Recalculate Site Ladder
         $service->recalculateAll($booking->project_id);
+        
+        // Recalculate Developer AOP
+        $service->recalculateDeveloperAop($booking->developer_id);
 
         return redirect()
             ->route('booking.index')
@@ -508,41 +417,110 @@ class BookingController extends Controller
         $project_name   = Project::all();
         $salesManagers  = User::all();   // <-- FIXED
 
+        // People who can be picked as TL / Sr. TL / CH on this booking
+        $teamOptions = [];
+        foreach (['TL' => 'TL', 'Sr. TL' => 'Sr. TL', 'CH' => 'CH'] as $key => $role) {
+            $teamOptions[$key] = User::role($role)->orderBy('name')->get(['id', 'name', 'status']);
+        }
+
         return view('booking.edit', compact(
             'booking',
             'developer_name',
             'project_name',
-            'salesManagers'
+            'salesManagers',
+            'teamOptions'
         ));
     }
-    public function update(BookingRequest $request, $id, BrokerageCalculationService $service)
-    {
+    public function update(
+        BookingRequest $request,
+        $id,
+        BrokerageCalculationService $service
+        ) {
         $booking = Booking::findOrFail($id);
-
+    
+        // Store old values before updating
+        $oldProjectId   = $booking->project_id;
+        $oldDeveloperId = $booking->developer_id;
+    
         $booking->update([
-            'project_id'        => $request->project_id,
-            'developer_id'      => $request->developer_id,
-            'client_name'       => $request->client_name,
-            'booking_date'      => $request->booking_date,
-            'client_contact'    => $request->client_contact,
-            'lead_source'       => $request->lead_source,
-            'tower' => $request->tower ?? '',
-            'wing' => $request->wing ?? '',
-            'flat_no' => $request->flat_no ?? '',
-            'configuration' => $request->configuration ?? '',
-            'booking_amount'    => $request->booking_amount,
-            'agreement_value'   => $request->agreement_value,
-            'passback'          => $request->passback,
-            'additional_kicker' => $request->additional_kicker,
-            'registration_date' => $request->registration_date,
-            'sales_user_id'     => $request->sales_user_id,
-            'remark'            => $request->remark,
+            'project_id'         => $request->project_id,
+            'developer_id'       => $request->developer_id,
+            'client_name'        => $request->client_name,
+            'booking_date'       => $request->booking_date,
+            'client_contact'     => $request->client_contact,
+            'lead_source'        => $request->lead_source,
+            'tower'              => $request->tower ?? '',
+            'wing'               => $request->wing ?? '',
+            'flat_no'            => $request->flat_no ?? '',
+            'configuration'      => $request->configuration ?? '',
+            'booking_amount'     => $request->booking_amount,
+            'agreement_value'    => $request->agreement_value,
+            'passback'           => $request->passback,
+            'additional_kicker'  => $request->additional_kicker,
+            'registration_date'  => $request->registration_date,
+            'sales_user_id'      => $request->sales_user_id,
+            'remark'             => $request->remark,
         ]);
-        $service = new BrokerageCalculationService();
+
+        // Team at the time of booking: refill from the reporting chain, or keep what was picked by hand.
+        if ($request->boolean('team_auto')) {
+            $booking->team_source = null; // the model refills it on save
+            $booking->save();
+        } elseif ($request->hasAny(['tl_user_id', 'sr_tl_user_id', 'ch_user_id'])) {
+            $picked = [
+                'tl_user_id' => $request->input('tl_user_id') ?: null,
+                'sr_tl_user_id' => $request->input('sr_tl_user_id') ?: null,
+                'ch_user_id' => $request->input('ch_user_id') ?: null,
+            ];
+            $current = [
+                'tl_user_id' => $booking->tl_user_id,
+                'sr_tl_user_id' => $booking->sr_tl_user_id,
+                'ch_user_id' => $booking->ch_user_id,
+            ];
+            if (array_map('intval', $picked) != array_map('intval', $current)) {
+                $booking->fill($picked);
+                $booking->team_source = 'manual';
+                $booking->save();
+            }
+        }
+
+    
+        /*
+        |--------------------------------------------------------------------------
+        | Recalculate OLD project
+        |--------------------------------------------------------------------------
+        */
+    
+        if ($oldProjectId != $booking->project_id) {
+            $service->recalculateAll($oldProjectId);
+        }
+    
+        /*
+        |--------------------------------------------------------------------------
+        | Recalculate NEW project
+        |--------------------------------------------------------------------------
+        */
+    
         $service->recalculateAll($booking->project_id);
-        //dd($booking->project_id);
-       // dd(Booking::where('project_id',$booking->project_id)->count());
-       
+    
+        /*
+        |--------------------------------------------------------------------------
+        | Recalculate OLD developer AOP
+        |--------------------------------------------------------------------------
+        */
+    
+        if ($oldDeveloperId != $booking->developer_id) {
+            $service->recalculateDeveloperAop($oldDeveloperId);
+        }
+    
+        /*
+        |--------------------------------------------------------------------------
+        | Recalculate NEW developer AOP
+        |--------------------------------------------------------------------------
+        */
+    
+        $service->recalculateDeveloperAop($booking->developer_id);
+    
         return redirect()
             ->route('booking.index')
             ->with('success', 'Booking Updated Successfully');
@@ -557,15 +535,40 @@ class BookingController extends Controller
             'brokeragePayments'
         ])->findOrFail($id);
 
+        // Same rule as the list: sales people only open their own team's bookings.
+        $viewer = auth()->user();
+        if (! $viewer->hasAnyRole(['Superadmin', 'Super Admin', 'Admin', 'CRM', 'Accounts'])
+            && ! in_array($booking->sales_user_id, $this->getAccessibleUserIds($viewer))) {
+            abort(403, 'This booking belongs to another team.');
+        }
+
         $pdf = Pdf::loadView('booking.pdf', compact('booking'))
             ->setPaper('a4', 'portrait');
 
         return $pdf->download('booking-'.$booking->id.'.pdf');
     }
-    public function destroy($id)
+    public function destroy($id, BrokerageCalculationService $service)
     {
-        Booking::where('id', $id)->delete();
-        return redirect()->route('booking.index')->with('success', 'Booking Deleted Successfully');
+        $booking = Booking::findOrFail($id);
+
+        // Same access rule as the list: only bookings this user can see
+        $user = auth()->user();
+        if (!$user->hasAnyRole(['Super Admin', 'Admin', 'CRM', 'Accounts'])
+            && !in_array($booking->sales_user_id, $this->getAccessibleUserIds($user))) {
+            abort(403);
+        }
+
+        $booking->delete();
+
+        // One booking fewer changes the project's site ladder and the developer's AOP
+        if ($booking->project_id) {
+            $service->recalculateAll($booking->project_id);
+        }
+        if ($booking->developer_id) {
+            $service->recalculateDeveloperAop($booking->developer_id);
+        }
+
+        return redirect()->back()->with('success', 'Booking #' . $booking->id . ' deleted');
     }
 
     public function show($id)
@@ -583,23 +586,11 @@ class BookingController extends Controller
         return view('booking.show', compact('booking', 'timeline', 'payments'));
     }
 
-    public function sendBookingMail($id){
-        $booking = Booking::find($id);
-        //echo $booking->created_by; exit;
-        $user = DB::table('users')
-                    ->select('users.name as u_name','users.id as u_id','users.email as u_email','designations.name as d_name','users.mobile')
-                   ->join('designations', 'users.designation_id','=','designations.id','left')
-	               ->where('users.id',$booking->created_by)
-	               ->first();
-                //   print_r($user); exit;
-        $arr = [
-            'id' => $id,
-            'booking' => $booking,
-            'user' => $user
-        ];
-        
-        Mail::to('keystonedivya@gmail.com')->send(new BookingMail($arr)); //$approvalTo->email
-        return redirect()->route('booking.index')->with('success', 'Mail Sent Successfully');
+    public function sendBookingMail($id)
+    {
+        // The old version mailed the whole booking page to a fixed test address. Not linked
+        // from any screen; switched off until booking emails get a proper template.
+        return redirect()->route('booking.index')->with('error', 'Booking emails are not set up yet.');
     }
 
     public function updateStatus(Request $request)
@@ -628,16 +619,26 @@ class BookingController extends Controller
         $booking->save();
 
         if ($request->booking_confirm === 'approved') {
-
+        
+            // Recalculate Site Ladder
             app(\App\Services\BrokerageCalculationService::class)
                 ->recalculateAll($booking->project_id);
-
+        
+            // Recalculate Developer AOP
+            app(\App\Services\BrokerageCalculationService::class)
+                ->recalculateDeveloperAop($booking->developer_id);
+        
         } else {
-
+        
             $this->resetBrokerage($booking);
-
+        
+            // Recalculate Site Ladder
             app(\App\Services\BrokerageCalculationService::class)
                 ->recalculateAll($booking->project_id);
+        
+            // Recalculate Developer AOP
+            app(\App\Services\BrokerageCalculationService::class)
+                ->recalculateDeveloperAop($booking->developer_id);
         }
 
         return response()->json([
@@ -728,8 +729,194 @@ class BookingController extends Controller
 
         return $query->select('id','name','role_id')->orderBy('name')->get();
     }
+    /**
+     * Bookings this user may see, with the list filters applied.
+     * Used by the list and by Export Excel so both show the same bookings.
+     */
+    private function bookingListQuery(Request $request)
+    {
+        $user = auth()->user();
+
+        // Deleted bookings are left out of the list and the export
+        $query = Booking::query()
+            ->with([
+                'project',
+                'developer',
+                'user.reportingManager.reportingManager.reportingManager'
+            ])
+            ->select('bookings.*');
+
+        // ✅ FULL ACCESS ROLES
+        if (!$user->hasAnyRole(['Super Admin', 'Admin', 'CRM', 'Accounts'])) {
+
+            $accessibleUserIds = $this->getAccessibleUserIds($user);
+
+            $query->whereIn('sales_user_id', $accessibleUserIds);
+        }
+
+
+        /*
+        |--------------------------------------------------------------------------
+        | Filters
+        |--------------------------------------------------------------------------
+        */
+
+        if ($request->filled('project_id')) {
+            $query->where('project_id', $request->project_id);
+        }
+
+        if ($request->filled('developer_id')) {
+            $query->where('developer_id', $request->developer_id);
+        }
+        /*
+        |--------------------------------------------------------------------------
+        | Team Filters
+        |--------------------------------------------------------------------------
+        */
+
+        if ($request->filled('fos_id')) {
+
+            $query->where('sales_user_id', $request->fos_id);
+        }
+
+        if ($request->filled('tl_id')) {
+
+            $query->whereHas('user', function ($q) use ($request) {
+
+                $q->where('reporting_manager_id', $request->tl_id);
+            });
+        }
+
+        if ($request->filled('srtl_id')) {
+
+            $query->whereHas('user.reportingManager', function ($q) use ($request) {
+
+                $q->where('reporting_manager_id', $request->srtl_id);
+            });
+        }
+
+        if ($request->filled('ch_id')) {
+
+            $query->whereHas(
+                'user.reportingManager.reportingManager',
+                function ($q) use ($request) {
+
+                    $q->where('reporting_manager_id', $request->ch_id);
+                }
+            );
+        }
+        if ($request->filled('lead_source')) {
+
+            $query->where(
+                'lead_source',
+                'like',
+                '%'.$request->lead_source.'%'
+            );
+        }
+        if ($request->filled('booking_status')) {
+            $query->where('booking_confirm', $request->booking_status);
+        }
+
+        if ($request->filled('payment_status')) {
+            $query->where('payment_status', $request->payment_status);
+        }
+
+        if ($request->filled('booking_from')) {
+            $query->whereDate(
+                'booking_date',
+                '>=',
+                $request->booking_from
+            );
+        }
+
+        if ($request->filled('booking_to')) {
+            $query->whereDate(
+                'booking_date',
+                '<=',
+                $request->booking_to
+            );
+        }
+        // Financial year (April to March), e.g. 2025 = FY 2025-26
+        if ($request->filled('financial_year')
+            && preg_match('/^\d{4}$/', (string) $request->financial_year)) {
+            $fyStart = (int) $request->financial_year;
+            $query->whereDate('booking_date', '>=', $fyStart . '-04-01')
+                ->whereDate('booking_date', '<=', ($fyStart + 1) . '-03-31');
+        }
+
+        if ($request->filled('agreement_min')) {
+
+            $query->where(
+                'agreement_value',
+                '>=',
+                $request->agreement_min
+            );
+        }
+
+        if ($request->filled('agreement_max')) {
+
+            $query->where(
+                'agreement_value',
+                '<=',
+                $request->agreement_max
+            );
+        }
+
+        return $query;
+    }
+
+    /**
+     * Search box on the bookings list. Projects and developers are looked
+     * up once by name instead of per booking, which keeps search fast.
+     */
+    private function applyBookingSearch($query, $search)
+    {
+        $search = trim((string) $search);
+        if ($search === '') {
+            return;
+        }
+        $like = '%' . $search . '%';
+
+        $projectIds = Project::where('name', 'like', $like)->pluck('id');
+        $developerIds = Developer::where('name', 'like', $like)->pluck('id');
+
+        $query->where(function ($q) use ($search, $like, $projectIds, $developerIds) {
+            $q->where('bookings.client_name', 'like', $like)
+                ->orWhere('bookings.client_contact', 'like', $like)
+                ->orWhere('bookings.lead_source', 'like', $like);
+
+            if (ctype_digit($search)) {
+                $q->orWhere('bookings.id', (int) $search);
+            }
+            if ($projectIds->isNotEmpty()) {
+                $q->orWhereIn('bookings.project_id', $projectIds);
+            }
+            if ($developerIds->isNotEmpty()) {
+                $q->orWhereIn('bookings.developer_id', $developerIds);
+            }
+        });
+    }
+
+    /**
+     * Export Excel: the bookings matching the list's filters and search.
+     * "All years" gives a summary sheet plus one sheet per financial year.
+     */
     public function export(Request $request)
     {
-        dd($request->all());
+        $query = $this->bookingListQuery($request)
+            ->with(['project', 'developer', 'user.reportingManager.reportingManager.reportingManager']);
+        $this->applyBookingSearch($query, $request->input('search'));
+
+        $bookings = $query->orderBy('booking_date')->orderBy('bookings.id')->get();
+
+        $fy = $request->filled('financial_year') && preg_match('/^\d{4}$/', (string) $request->financial_year)
+            ? (int) $request->financial_year
+            : null;
+        $name = $fy ? 'bookings-FY-' . $fy . '-' . substr((string) ($fy + 1), -2) : 'bookings-all-years';
+
+        return \Maatwebsite\Excel\Facades\Excel::download(
+            new \App\Exports\BookingsExport($bookings),
+            $name . '-' . now()->format('Y-m-d') . '.xlsx'
+        );
     }
 } 

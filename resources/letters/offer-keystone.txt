@@ -1,0 +1,38 @@
+[[to]]
+
+Dear **{first_name}**,
+
+We are pleased to offer you the position for **{designation}** in our **{company}**.
+
+As discussed, and agreed upon, you will be entitled to the following remuneration effective from your joining date, **{joining_date_long}**.
+
+- **Annual CTC - ₹ {annual_ctc_figure}/-** (subject to applicable taxes and statutory deductions)
+- **Monthly CTC - ₹ {monthly_ctc_figure}/-** (Inclusive of the employer’s PF contribution, calculated at 12% of the basic salary as per PF laws & will be applicable post successful completion of the probation period)
+- **Monthly Gross Salary: ₹ {monthly_gross_figure}/- (Professional Tax Deduction Rs {professional_tax_figure})**
+- **Monthly Net Salary: ₹ {monthly_net_figure}/-**
+- **Sales Incentive:** As per the prevailing company scheme.
+
+Your Appointment Letter will be issued on the date of joining. The joining formalities and induction will be carried out at **{location} (Office)**.
+
+[[page]]
+
+Kindly carry the original and photocopies of the following documents and submit to the HR team on the day of joining:
+
+(1) KYC Documents – Aadhar Card, Pan Card, Passport (If Available).
+(2) Educational Marksheets / Certificates.
+(3) Previous Employment – Offer, Appointment, Experience/Relieving letters.
+(4) Last 3 Months salary /Payslips & 6 Months Bank Statement of your previous organization.
+(5) Two colour passport-size photos.
+(6) Proof of address.
+(7) Cancelled Cheque.
+
+We trust that your knowledge, skills and experience will be among our most valuable assets.
+
+We look forward to welcome you onboard.
+
+**With Best Wishes**
+
+For **{company}**
+[[company-sign]]
+**Jaya Chauhan**
+**HR Head**
