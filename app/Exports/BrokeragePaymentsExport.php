@@ -23,17 +23,30 @@ class BrokeragePaymentsExport implements Export, WithMultipleSheets
     public function sheets(): array
     {
         $byYear = $this->payments
-            ->groupBy(fn ($p) => (string) (BookingsExport::fyStart($p->invoice_date) ?? 'none'))
-            ->sortKeysUsing(fn ($a, $b) => $a === 'none' ? 1 : ($b === 'none' ? -1 : strcmp($b, $a)));
+            ->groupBy(function ($p) {
+                $fy = BookingsExport::fyStart($p->invoice_date);
+                return $fy === null ? 'none' : ($fy < 2000 ? 'bad' : (string) $fy);
+            })
+            // Newest year first; wrong and missing dates go last
+            ->sortKeysUsing(function ($a, $b) {
+                $rank = fn ($k) => $k === 'none' ? 2 : ($k === 'bad' ? 1 : 0);
+                return $rank($a) <=> $rank($b) ?: strcmp($b, $a);
+            });
 
         $sheets = [new BrokeragePaymentsSummarySheet($byYear)];
 
         foreach ($byYear as $key => $rows) {
-            $label = $key === 'none' ? 'No invoice date' : BookingsExport::fyLabel((int) $key);
+            $label = self::yearLabel($key);
             $sheets[] = new BrokeragePaymentsYearSheet($label, $rows);
         }
 
         return $sheets;
+    }
+
+    public static function yearLabel($key): string
+    {
+        return $key === 'none' ? 'No invoice date'
+            : ($key === 'bad' ? 'Wrong invoice date' : BookingsExport::fyLabel((int) $key));
     }
 
     public static function outstanding($p): float

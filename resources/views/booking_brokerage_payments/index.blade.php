@@ -19,6 +19,9 @@
     @foreach(($financialYears ?? []) as $fy)
     <button type="button" data-fy="{{ $fy }}">FY {{ $fy }}-{{ substr($fy + 1, -2) }}</button>
     @endforeach
+    @if(!empty($hasBadDates))
+    <button type="button" data-fy="bad" class="text-danger" title="Invoices whose date has a mistyped year, like 0005. Edit them to fix the date.">Wrong date</button>
+    @endif
 </div>
 {{-- the chips above drive this hidden select; opens on the current financial year --}}
 <select id="financialYearFilter" class="d-none" aria-hidden="true" tabindex="-1">
@@ -26,6 +29,7 @@
     @foreach(($financialYears ?? []) as $fy)
     <option value="{{ $fy }}" @selected($fy == ($currentFy ?? null))>FY {{ $fy }}-{{ substr($fy + 1, -2) }}</option>
     @endforeach
+    <option value="bad">Wrong date</option>
 </select>
 <div class="row mb-4">
 
@@ -468,9 +472,9 @@ function bpSyncFyChips()
         $(this).toggleClass('on', String($(this).data('fy')) === fy);
     });
     let $on = $('#fyChips button.on');
-    $('#fyNote').text(fy
-        ? 'Invoices dated in ' + $on.text() + ' (April to March)'
-        : 'All invoices, every year');
+    $('#fyNote').text(fy === 'bad'
+        ? 'Invoices with a mistyped year in the date. Click Edit to fix each one.'
+        : (fy ? 'Invoices dated in ' + $on.text() + ' (April to March)' : 'All invoices, every year'));
 }
 
 $('#fyChips').on('click', 'button', function(){
