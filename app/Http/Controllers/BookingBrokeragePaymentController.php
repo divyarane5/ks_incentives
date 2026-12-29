@@ -467,7 +467,7 @@ class BookingBrokeragePaymentController extends Controller
             $payment->status = 'invoice_raised';
 
         }
-        elseif ($settledAmount < $grandInvoice) {
+        elseif (round($settledAmount, 2) < round($grandInvoice, 2)) {
 
             $payment->status = 'partial';
 
@@ -515,7 +515,8 @@ class BookingBrokeragePaymentController extends Controller
             'bank_received_date' => 'nullable|date|after_or_equal:2015-01-01|before_or_equal:' . now()->addYear()->toDateString(),
             'invoice_file' => 'nullable|file|mimes:pdf,jpg,jpeg,png,xlsx,xls|max:5120',
             'invoice_number' => 'nullable|string|max:100',
-            'invoice_type' => 'required',
+            // The short edit page (Brokerage payments > Edit) has no type field
+            'invoice_type' => 'sometimes|required',
             'developer_billing_entity_id' => 'nullable|integer',
             'company_bank_account_id' => 'nullable|integer',
 
@@ -563,60 +564,37 @@ class BookingBrokeragePaymentController extends Controller
                 'Invoice percent exceeds total brokerage limit'
             );
         }
-        $payment->invoice_percent = $request->invoice_percent;
-        $payment->invoice_amount = $request->invoice_amount;
-        $payment->invoice_date = $request->invoice_date;
-        $payment->invoice_number = $request->invoice_number;
+        // Only change what the form sent. The short edit page (Brokerage
+        // payments > Edit) has fewer fields than the bookings page popup, and
+        // must not wipe GST, invoice type, credit note or actual receipt.
+        $fields = [
+            'invoice_percent', 'invoice_amount', 'invoice_date', 'invoice_number', 'invoice_type',
+            'developer_billing_entity_id', 'company_bank_account_id',
+            'credit_note_number', 'credit_note_date', 'credit_note_reason',
+            'bank_received_amount', 'actual_receipt_amount', 'bank_received_date',
+            'tds_amount', 'remarks',
+        ];
+        foreach ($fields as $field) {
+            if ($request->exists($field)) {
+                $payment->{$field} = $request->input($field);
+            }
+        }
 
-        $payment->invoice_type = $request->invoice_type;
+        // GST (default 9% + 9% when the form sends GST fields but leaves them empty)
+        if ($request->exists('cgst_percent') || $request->exists('total_gst_amount')) {
+            $payment->cgst_percent = $request->cgst_percent ?? 9;
+            $payment->sgst_percent = $request->sgst_percent ?? 9;
+            $payment->cgst_amount = $request->cgst_amount ?? 0;
+            $payment->sgst_amount = $request->sgst_amount ?? 0;
+            $payment->total_gst_amount = $request->total_gst_amount ?? 0;
+        }
 
-        $payment->developer_billing_entity_id =
-            $request->developer_billing_entity_id;
-
-        $payment->company_bank_account_id =
-            $request->company_bank_account_id;
-
-        /*
-        |--------------------------------------------------------------------------
-        | GST
-        |--------------------------------------------------------------------------
-        */
-
-        $payment->cgst_percent = $request->cgst_percent ?? 9;
-        $payment->sgst_percent = $request->sgst_percent ?? 9;
-
-        $payment->cgst_amount = $request->cgst_amount ?? 0;
-        $payment->sgst_amount = $request->sgst_amount ?? 0;
-
-        $payment->total_gst_amount =
-            $request->total_gst_amount ?? 0;
-
-        /*
-        |--------------------------------------------------------------------------
-        | Credit Note
-        |--------------------------------------------------------------------------
-        */
-        $payment->credit_note_number =
-            $request->credit_note_number;
-        $payment->credit_note_date =
-            $request->credit_note_date;
-
-        $payment->credit_note_reason =
-            $request->credit_note_reason;
-        $payment->bank_received_amount = $request->bank_received_amount;
-        $payment->actual_receipt_amount = $request->actual_receipt_amount;
-        $payment->bank_received_date = $request->bank_received_date;
-
-        $payment->tds_amount = $request->tds_amount;
-
-        $payment->remarks = $request->remarks;
-
-        $actualReceipt = (float) ($request->actual_receipt_amount ?? 0);
-        $tdsAmount = (float) ($request->tds_amount ?? 0);
+        $actualReceipt = (float) ($payment->actual_receipt_amount ?? 0);
+        $tdsAmount = (float) ($payment->tds_amount ?? 0);
 
         $grandInvoice =
-            ($request->invoice_amount ?? 0)
-            + ($request->total_gst_amount ?? 0);
+            (float) ($payment->invoice_amount ?? 0)
+            + (float) ($payment->total_gst_amount ?? 0);
 
         $settledAmount = $actualReceipt + $tdsAmount;
 
@@ -625,7 +603,7 @@ class BookingBrokeragePaymentController extends Controller
             $payment->status = 'invoice_raised';
 
         }
-        elseif ($settledAmount < $grandInvoice) {
+        elseif (round($settledAmount, 2) < round($grandInvoice, 2)) {
 
             $payment->status = 'partial';
 
