@@ -61,15 +61,17 @@ class BookingBrokeragePaymentController extends Controller
             ->pluck('fy')
             ->map(fn ($y) => (int) $y)
             ->sortDesc()
-            ->values()
-            ->all();
+            ->values();
+        // A mistyped year (e.g. 0005) gets one "Wrong date" chip instead of "FY 5-6"
+        $hasBadDates = $financialYears->contains(fn ($y) => $y < 2000);
+        $financialYears = $financialYears->filter(fn ($y) => $y >= 2000)->values()->all();
         // Open on the current year, or the latest year with invoices
         $currentFy = now()->month >= 4 ? now()->year : now()->year - 1;
         if (!in_array($currentFy, $financialYears, true)) {
             $currentFy = $financialYears[0] ?? null;
         }
 
-        return view('booking_brokerage_payments.index', compact('financialYears', 'currentFy'));
+        return view('booking_brokerage_payments.index', compact('financialYears', 'currentFy', 'hasBadDates'));
     }
 
     /**
@@ -99,7 +101,10 @@ class BookingBrokeragePaymentController extends Controller
             $query->whereDate('invoice_date', '<=', $request->date_to);
         }
 
-        if ($request->filled('financial_year')
+        if ($request->financial_year === 'bad') {
+            // Invoices whose date has a mistyped year (before 2000)
+            $query->whereNotNull('invoice_date')->where('invoice_date', '<', '2000-01-01');
+        } elseif ($request->filled('financial_year')
             && preg_match('/^\d{4}$/', (string) $request->financial_year)) {
             $fyStart = (int) $request->financial_year;
             $query->whereDate('invoice_date', '>=', $fyStart . '-04-01')

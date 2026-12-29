@@ -38,7 +38,7 @@ class BrokeragePaymentsSummarySheet implements FromArray, WithHeadings, WithTitl
         foreach ($this->byYear as $key => $rows) {
             $rows = collect($rows);
             $all = $all->merge($rows);
-            $out[] = $this->line($key === 'none' ? 'No invoice date' : BookingsExport::fyLabel((int) $key), $rows);
+            $out[] = $this->line(BrokeragePaymentsExport::yearLabel($key), $rows);
         }
         if (count($out) > 1) {
             $out[] = [];
