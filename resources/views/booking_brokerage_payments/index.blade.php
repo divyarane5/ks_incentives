@@ -2,7 +2,31 @@
 
 @section('content')
 
+<style>
+  .bp-fy { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .bp-fy::-webkit-scrollbar { display: none; }
+  .bp-fy button { flex: 0 0 auto; border: 1px solid #c9d1e0; background: #fff; color: #0b1f4b; border-radius: 999px; padding: 6px 14px; font-size: .85rem; font-weight: 600; white-space: nowrap; }
+  .bp-fy button.on { background: #0b1f4b; border-color: #0b1f4b; color: #fff; }
+</style>
+
 <div class="container-xxl flex-grow-1 container-p-y">
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+    <h4 class="mb-0">Brokerage payments</h4>
+    <small class="text-muted" id="fyNote"></small>
+</div>
+<div class="bp-fy mb-3" id="fyChips" role="tablist" aria-label="Financial year">
+    <button type="button" data-fy="">All years</button>
+    @foreach(($financialYears ?? []) as $fy)
+    <button type="button" data-fy="{{ $fy }}">FY {{ $fy }}-{{ substr($fy + 1, -2) }}</button>
+    @endforeach
+</div>
+{{-- the chips above drive this hidden select; opens on the current financial year --}}
+<select id="financialYearFilter" class="d-none" aria-hidden="true" tabindex="-1">
+    <option value="">All years</option>
+    @foreach(($financialYears ?? []) as $fy)
+    <option value="{{ $fy }}" @selected($fy == ($currentFy ?? null))>FY {{ $fy }}-{{ substr($fy + 1, -2) }}</option>
+    @endforeach
+</select>
 <div class="row mb-4">
 
     <div class="col-md-3">
@@ -312,6 +336,7 @@ let table = $('#invoiceTable').DataTable({
             d.status = $('#statusFilter').val();
             d.date_from = $('#dateFrom').val();
             d.date_to = $('#dateTo').val();
+            d.financial_year = $('#financialYearFilter').val();
 
         }
     },
@@ -351,17 +376,25 @@ $('#applyFilter').click(function(){
 
 
 
+// Filters for the totals, aging tiles and Export Excel (same as the list)
+function bpFilterParams()
+{
+    return {
+        project_id: $('#projectFilter').val(),
+        developer_id: $('#developerFilter').val(),
+        status: $('#statusFilter').val(),
+        date_from: $('#dateFrom').val(),
+        date_to: $('#dateTo').val(),
+        financial_year: $('#financialYearFilter').val(),
+        search: table.search()
+    };
+}
+
 function loadSummary()
 {
     $.get(
         "{{ route('brokerage-payments.summary') }}",
-        {
-            project_id: $('#projectFilter').val(),
-            developer_id: $('#developerFilter').val(),
-            status: $('#statusFilter').val(),
-            date_from: $('#dateFrom').val(),
-            date_to: $('#dateTo').val()
-        },
+        bpFilterParams(),
         function(res){
 
             $('#totalInvoiced').html(
@@ -401,6 +434,7 @@ function loadAging()
 {
     $.get(
         "{{ route('brokerage-payments.aging') }}",
+        bpFilterParams(),
         function(res){
 
             $('#aging30').html(
@@ -423,6 +457,37 @@ function loadAging()
 }
 
 loadAging();
+
+// ------------------------------------
+// Financial year chips (April to March, by invoice date)
+// ------------------------------------
+function bpSyncFyChips()
+{
+    let fy = String($('#financialYearFilter').val() || '');
+    $('#fyChips button').each(function(){
+        $(this).toggleClass('on', String($(this).data('fy')) === fy);
+    });
+    let $on = $('#fyChips button.on');
+    $('#fyNote').text(fy
+        ? 'Invoices dated in ' + $on.text() + ' (April to March)'
+        : 'All invoices, every year');
+}
+
+$('#fyChips').on('click', 'button', function(){
+    $('#financialYearFilter').val(String($(this).data('fy')));
+    bpSyncFyChips();
+    table.ajax.reload();
+    loadSummary();
+    loadAging();
+});
+bpSyncFyChips();
+
+// Keep the totals in step with the search box
+let bpSearchTimer = null;
+table.on('search.dt', function(){
+    clearTimeout(bpSearchTimer);
+    bpSearchTimer = setTimeout(function(){ loadSummary(); loadAging(); }, 400);
+});
 
 
 $(document).on('click','.delete-payment',function(){
@@ -470,15 +535,7 @@ $(document).on('click','.editInvoiceBtn',function(){
 });
 $('#exportExcel').click(function(){
 
-    let params = $.param({
-
-        project_id: $('#projectFilter').val(),
-        developer_id: $('#developerFilter').val(),
-        status: $('#statusFilter').val(),
-        date_from: $('#dateFrom').val(),
-        date_to: $('#dateTo').val()
-
-    });
+    let params = $.param(bpFilterParams());
 
     window.location =
         "{{ route('brokerage-payments.export') }}?" + params;

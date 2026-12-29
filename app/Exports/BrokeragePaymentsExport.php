@@ -2,97 +2,42 @@
 
 namespace App\Exports;
 
-use App\Models\BookingBrokeragePayment;
-use Maatwebsite\Excel\Concerns\FromCollection;
-use Maatwebsite\Excel\Concerns\WithHeadings;
+use Illuminate\Support\Collection;
+use Maatwebsite\Excel\Concerns\Export;
+use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 
-class BrokeragePaymentsExport implements FromCollection, WithHeadings
+/**
+ * Brokerage invoices Excel, separated by financial year (April to March)
+ * of each invoice's own date. A "Summary" sheet with a line per year,
+ * then one sheet per year, newest first.
+ */
+class BrokeragePaymentsExport implements Export, WithMultipleSheets
 {
-    protected $filters;
+    protected Collection $payments;
 
-    public function __construct($filters)
+    public function __construct($payments)
     {
-        $this->filters = $filters;
+        $this->payments = collect($payments);
     }
 
-    public function collection(): \Illuminate\Support\Enumerable
+    public function sheets(): array
     {
-        $query = BookingBrokeragePayment::with([
-            'booking.project',
-            'booking.developer'
-        ]);
+        $byYear = $this->payments
+            ->groupBy(fn ($p) => (string) (BookingsExport::fyStart($p->invoice_date) ?? 'none'))
+            ->sortKeysUsing(fn ($a, $b) => $a === 'none' ? 1 : ($b === 'none' ? -1 : strcmp($b, $a)));
 
-        if (!empty($this->filters['project_id'])) {
-            $query->whereHas('booking', function ($q) {
-                $q->where(
-                    'project_id',
-                    $this->filters['project_id']
-                );
-            });
+        $sheets = [new BrokeragePaymentsSummarySheet($byYear)];
+
+        foreach ($byYear as $key => $rows) {
+            $label = $key === 'none' ? 'No invoice date' : BookingsExport::fyLabel((int) $key);
+            $sheets[] = new BrokeragePaymentsYearSheet($label, $rows);
         }
 
-        if (!empty($this->filters['developer_id'])) {
-            $query->whereHas('booking', function ($q) {
-                $q->where(
-                    'developer_id',
-                    $this->filters['developer_id']
-                );
-            });
-        }
-
-        return $query->get()->map(function ($row) {
-
-            return [
-
-                $row->id,
-
-                $row->booking_id,
-
-                optional($row->booking)->client_name,
-
-                optional($row->booking->project)->name,
-
-                optional($row->booking->developer)->name,
-
-                $row->invoice_percent,
-
-                $row->invoice_amount,
-
-                $row->invoice_date,
-
-                $row->bank_received_amount,
-
-                $row->bank_received_date,
-
-                $row->tds_amount,
-
-                $row->status,
-
-                $row->remarks,
-
-                $row->created_at,
-            ];
-        });
+        return $sheets;
     }
 
-    public function headings(): array
+    public static function outstanding($p): float
     {
-        return [
-
-            'ID',
-            'Booking ID',
-            'Client Name',
-            'Project',
-            'Developer',
-            'Invoice %',
-            'Invoice Amount',
-            'Invoice Date',
-            'Received Amount',
-            'Received Date',
-            'TDS Amount',
-            'Status',
-            'Remarks',
-            'Created At'
-        ];
+        return max(0, (float) $p->invoice_amount - (float) $p->bank_received_amount - (float) $p->tds_amount);
     }
 }
