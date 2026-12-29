@@ -373,8 +373,8 @@ class BookingBrokeragePaymentController extends Controller
             'invoice_amount' => 'nullable|numeric|min:0',
             'bank_received_amount' => 'nullable|numeric|min:0',
             'tds_amount' => 'nullable|numeric|min:0',
-            'invoice_date' => 'nullable|date',
-            'bank_received_date' => 'nullable|date',
+            'invoice_date' => 'nullable|date|after_or_equal:2015-01-01|before_or_equal:' . now()->addYear()->toDateString(),
+            'bank_received_date' => 'nullable|date|after_or_equal:2015-01-01|before_or_equal:' . now()->addYear()->toDateString(),
             'invoice_file' => 'nullable|file|mimes:pdf,jpg,jpeg,png,xlsx,xls|max:5120',
             'invoice_number' => 'nullable|string|max:100',
             'invoice_type' => 'required',
@@ -389,7 +389,7 @@ class BookingBrokeragePaymentController extends Controller
 
             'total_gst_amount' => 'nullable|numeric',
 
-            'credit_note_date' => 'nullable|date',
+            'credit_note_date' => 'nullable|date|after_or_equal:2015-01-01|before_or_equal:' . now()->addYear()->toDateString(),
             'credit_note_reason' => 'nullable|string',
             'credit_note_number' => 'nullable|string|max:100',
         ]);
@@ -506,8 +506,8 @@ class BookingBrokeragePaymentController extends Controller
             'invoice_amount' => 'nullable|numeric|min:0',
             'bank_received_amount' => 'nullable|numeric|min:0',
             'tds_amount' => 'nullable|numeric|min:0',
-            'invoice_date' => 'nullable|date',
-            'bank_received_date' => 'nullable|date',
+            'invoice_date' => 'nullable|date|after_or_equal:2015-01-01|before_or_equal:' . now()->addYear()->toDateString(),
+            'bank_received_date' => 'nullable|date|after_or_equal:2015-01-01|before_or_equal:' . now()->addYear()->toDateString(),
             'invoice_file' => 'nullable|file|mimes:pdf,jpg,jpeg,png,xlsx,xls|max:5120',
             'invoice_number' => 'nullable|string|max:100',
             'invoice_type' => 'required',
@@ -522,7 +522,7 @@ class BookingBrokeragePaymentController extends Controller
 
             'total_gst_amount' => 'nullable|numeric',
 
-            'credit_note_date' => 'nullable|date',
+            'credit_note_date' => 'nullable|date|after_or_equal:2015-01-01|before_or_equal:' . now()->addYear()->toDateString(),
             'credit_note_reason' => 'nullable|string',
             'credit_note_number' => 'nullable|string|max:100',
         ]);
