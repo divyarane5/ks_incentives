@@ -102,6 +102,43 @@ class BookingBrokeragePaymentController extends Controller
 
         return datatables()->of($query)
 
+            // Search box: the shown columns (client, project, developer...) are
+            // computed, so the default search skipped them. Search them here,
+            // ignoring upper/lower case.
+            ->filter(function ($q) use ($request) {
+                $kw = mb_strtolower(trim((string) $request->input('search.value', '')));
+                if ($kw === '') {
+                    return;
+                }
+                $kwNoHash = ltrim($kw, '#');
+                $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $kw) . '%';
+
+                $num = str_replace(',', '', $kw);
+                $numLike = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $num) . '%';
+
+                $q->where(function ($w) use ($like, $numLike, $kwNoHash) {
+                    if ($kwNoHash !== '' && ctype_digit($kwNoHash)) {
+                        $w->orWhere('booking_brokerage_payments.id', (int) $kwNoHash)
+                          ->orWhere('booking_brokerage_payments.booking_id', (int) $kwNoHash);
+                    }
+                    $w->orWhereRaw('LOWER(booking_brokerage_payments.remarks) LIKE ?', [$like])
+                      ->orWhereRaw('LOWER(booking_brokerage_payments.status) LIKE ?', [$like])
+                      ->orWhereRaw("LOWER(REPLACE(booking_brokerage_payments.status, '_', ' ')) LIKE ?", [$like])
+                      ->orWhereRaw("DATE_FORMAT(booking_brokerage_payments.invoice_date, '%d-%m-%Y') LIKE ?", [$like])
+                      ->orWhereRaw('CAST(booking_brokerage_payments.invoice_amount AS CHAR) LIKE ?', [$numLike])
+                      ->orWhereRaw('CAST(booking_brokerage_payments.invoice_percent AS CHAR) LIKE ?', [$like])
+                      ->orWhereHas('booking', function ($b) use ($like) {
+                          $b->whereRaw('LOWER(client_name) LIKE ?', [$like])
+                            ->orWhereHas('project', function ($p) use ($like) {
+                                $p->whereRaw('LOWER(name) LIKE ?', [$like]);
+                            })
+                            ->orWhereHas('developer', function ($d) use ($like) {
+                                $d->whereRaw('LOWER(name) LIKE ?', [$like]);
+                            });
+                      });
+                });
+            })
+
             ->addColumn('booking_id', function($row){
                 return '<a href="'.url('booking/'.$row->booking->id).'"
                     target="_blank">
