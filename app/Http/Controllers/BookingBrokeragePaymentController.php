@@ -37,14 +37,104 @@ class BookingBrokeragePaymentController extends Controller
     }
     public function export(Request $request)
     {
+        $query = BookingBrokeragePayment::with(['booking.project', 'booking.developer']);
+        $this->applyPaymentFilters($query, $request);
+        $this->applyPaymentSearch($query, $request->input('search'));
+
+        $payments = $query->orderBy('invoice_date')->orderBy('booking_brokerage_payments.id')->get();
+
+        $fy = $request->filled('financial_year') && preg_match('/^\d{4}$/', (string) $request->financial_year)
+            ? (int) $request->financial_year
+            : null;
+        $name = $fy ? 'brokerage-payments-FY-' . $fy . '-' . substr((string) ($fy + 1), -2) : 'brokerage-payments-all-years';
+
         return Excel::download(
-            new BrokeragePaymentsExport($request->all()),
-            'brokerage-payments.xlsx'
+            new BrokeragePaymentsExport($payments),
+            $name . '-' . now()->format('Y-m-d') . '.xlsx'
         );
     }
     public function index()
     {
-        return view('booking_brokerage_payments.index');
+        // Financial years (April to March) from the first invoice to today
+        $currentFy = now()->month >= 4 ? now()->year : now()->year - 1;
+        $firstDate = BookingBrokeragePayment::min('invoice_date');
+        $firstFy = $currentFy;
+        if ($firstDate) {
+            $first = \Carbon\Carbon::parse($firstDate);
+            $firstFy = min($currentFy, $first->month >= 4 ? $first->year : $first->year - 1);
+        }
+        $financialYears = range($currentFy, max($firstFy, $currentFy - 30));
+
+        return view('booking_brokerage_payments.index', compact('financialYears', 'currentFy'));
+    }
+
+    /**
+     * Filters shared by the list, the totals, the aging tiles and Export Excel.
+     * Financial year is April to March and goes by each invoice's own date,
+     * so one booking's invoices can fall in different years.
+     */
+    protected function applyPaymentFilters($query, Request $request)
+    {
+        if ($request->project_id) {
+            $query->whereHas('booking', fn ($q) => $q->where('project_id', $request->project_id));
+        }
+
+        if ($request->developer_id) {
+            $query->whereHas('booking', fn ($q) => $q->where('developer_id', $request->developer_id));
+        }
+
+        if ($request->status) {
+            $query->where('status', $request->status);
+        }
+
+        if ($request->date_from) {
+            $query->whereDate('invoice_date', '>=', $request->date_from);
+        }
+
+        if ($request->date_to) {
+            $query->whereDate('invoice_date', '<=', $request->date_to);
+        }
+
+        if ($request->filled('financial_year')
+            && preg_match('/^\d{4}$/', (string) $request->financial_year)) {
+            $fyStart = (int) $request->financial_year;
+            $query->whereDate('invoice_date', '>=', $fyStart . '-04-01')
+                ->whereDate('invoice_date', '<=', ($fyStart + 1) . '-03-31');
+        }
+
+        return $query;
+    }
+
+    /** Search box: client, project, developer, booking #, remarks, status, date, amounts. Any case. */
+    protected function applyPaymentSearch($q, $keyword)
+    {
+        $kw = mb_strtolower(trim((string) $keyword));
+        if ($kw === '') {
+            return;
+        }
+        $kwNoHash = ltrim($kw, '#');
+        $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $kw) . '%';
+
+        $num = str_replace(',', '', $kw);
+        $numLike = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $num) . '%';
+
+        $q->where(function ($w) use ($like, $numLike, $kwNoHash) {
+            if ($kwNoHash !== '' && ctype_digit($kwNoHash)) {
+                $w->orWhere('booking_brokerage_payments.id', (int) $kwNoHash)
+                  ->orWhere('booking_brokerage_payments.booking_id', (int) $kwNoHash);
+            }
+            $w->orWhereRaw('LOWER(booking_brokerage_payments.remarks) LIKE ?', [$like])
+              ->orWhereRaw('LOWER(booking_brokerage_payments.status) LIKE ?', [$like])
+              ->orWhereRaw("LOWER(REPLACE(booking_brokerage_payments.status, '_', ' ')) LIKE ?", [$like])
+              ->orWhereRaw("DATE_FORMAT(booking_brokerage_payments.invoice_date, '%d-%m-%Y') LIKE ?", [$like])
+              ->orWhereRaw('CAST(booking_brokerage_payments.invoice_amount AS CHAR) LIKE ?', [$numLike])
+              ->orWhereRaw('CAST(booking_brokerage_payments.invoice_percent AS CHAR) LIKE ?', [$like])
+              ->orWhereHas('booking', function ($b) use ($like) {
+                  $b->whereRaw('LOWER(client_name) LIKE ?', [$like])
+                    ->orWhereHas('project', fn ($p) => $p->whereRaw('LOWER(name) LIKE ?', [$like]))
+                    ->orWhereHas('developer', fn ($d) => $d->whereRaw('LOWER(name) LIKE ?', [$like]));
+              });
+        });
     }
     public function datatable(Request $request)
     {
@@ -53,54 +143,16 @@ class BookingBrokeragePaymentController extends Controller
             'booking.developer'
         ]);
 
-        /*
-        |--------------------------------------------------------------------------
-        | Filters
-        |--------------------------------------------------------------------------
-        */
-
-        if ($request->project_id) {
-
-            $query->whereHas('booking', function ($q) use ($request) {
-
-                $q->where('project_id', $request->project_id);
-
-            });
-        }
-
-        if ($request->developer_id) {
-
-            $query->whereHas('booking', function ($q) use ($request) {
-
-                $q->where('developer_id', $request->developer_id);
-
-            });
-        }
-
-        if ($request->status) {
-
-            $query->where('status', $request->status);
-        }
-
-        if ($request->date_from) {
-
-            $query->whereDate(
-                'invoice_date',
-                '>=',
-                $request->date_from
-            );
-        }
-
-        if ($request->date_to) {
-
-            $query->whereDate(
-                'invoice_date',
-                '<=',
-                $request->date_to
-            );
-        }
+        $this->applyPaymentFilters($query, $request);
 
         return datatables()->of($query)
+
+            // Search box: the shown columns (client, project, developer...) are
+            // computed, so the default search skipped them. Search them here,
+            // ignoring upper/lower case.
+            ->filter(function ($q) use ($request) {
+                $this->applyPaymentSearch($q, $request->input('search.value'));
+            })
 
             ->addColumn('booking_id', function($row){
                 return '<a href="'.url('booking/'.$row->booking->id).'"
@@ -723,29 +775,8 @@ class BookingBrokeragePaymentController extends Controller
     {
         $query = BookingBrokeragePayment::query();
 
-        if($request->project_id){
-            $query->whereHas('booking', function($q) use ($request){
-                $q->where('project_id',$request->project_id);
-            });
-        }
-
-        if($request->developer_id){
-            $query->whereHas('booking', function($q) use ($request){
-                $q->where('developer_id',$request->developer_id);
-            });
-        }
-
-        if($request->status){
-            $query->where('status',$request->status);
-        }
-
-        if($request->date_from){
-            $query->whereDate('invoice_date','>=',$request->date_from);
-        }
-
-        if($request->date_to){
-            $query->whereDate('invoice_date','<=',$request->date_to);
-        }
+        $this->applyPaymentFilters($query, $request);
+        $this->applyPaymentSearch($query, $request->input('search'));
 
         $invoice = $query->sum('invoice_amount');
 
@@ -787,15 +818,18 @@ class BookingBrokeragePaymentController extends Controller
 
         ]);
     }
-    public function agingReport()
+    public function agingReport(Request $request)
     {
         $today = now();
 
-        $payments = BookingBrokeragePayment::where(
+        $agingQuery = BookingBrokeragePayment::where(
             'status',
             '!=',
             'received'
-        )->get();
+        );
+        $this->applyPaymentFilters($agingQuery, $request);
+        $this->applyPaymentSearch($agingQuery, $request->input('search'));
+        $payments = $agingQuery->get();
 
         $aging30 = 0;
         $aging60 = 0;
