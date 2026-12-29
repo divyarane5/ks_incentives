@@ -55,15 +55,19 @@ class BookingBrokeragePaymentController extends Controller
     }
     public function index()
     {
-        // Financial years (April to March) from the first invoice to today
+        // Financial years (April to March) that have at least one invoice, newest first
+        $financialYears = BookingBrokeragePayment::whereNotNull('invoice_date')
+            ->selectRaw('DISTINCT IF(MONTH(invoice_date) >= 4, YEAR(invoice_date), YEAR(invoice_date) - 1) AS fy')
+            ->pluck('fy')
+            ->map(fn ($y) => (int) $y)
+            ->sortDesc()
+            ->values()
+            ->all();
+        // Open on the current year, or the latest year with invoices
         $currentFy = now()->month >= 4 ? now()->year : now()->year - 1;
-        $firstDate = BookingBrokeragePayment::min('invoice_date');
-        $firstFy = $currentFy;
-        if ($firstDate) {
-            $first = \Carbon\Carbon::parse($firstDate);
-            $firstFy = min($currentFy, $first->month >= 4 ? $first->year : $first->year - 1);
+        if (!in_array($currentFy, $financialYears, true)) {
+            $currentFy = $financialYears[0] ?? null;
         }
-        $financialYears = range($currentFy, max($firstFy, $currentFy - 30));
 
         return view('booking_brokerage_payments.index', compact('financialYears', 'currentFy'));
     }
