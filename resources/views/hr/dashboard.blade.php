@@ -68,6 +68,12 @@
     .hd-gaps summary::-webkit-details-marker { display: none; }
     .hd-gaps .names { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .hd-gaps .names a { font-size: .76rem; padding: 3px 9px; border-radius: 999px; background: #f6f8fb; color: var(--kp-navy); text-decoration: none; }
+    .hd-period { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 2px 0 10px; }
+    .hd-period::-webkit-scrollbar { display: none; }
+    .hd-period a { white-space: nowrap; border: 1px solid var(--kp-line); background: #fff; border-radius: 999px; font-size: .78rem; font-weight: 600; color: var(--kp-muted); padding: 5px 12px; text-decoration: none; }
+    .hd-period a.on { background: var(--kp-navy); border-color: var(--kp-navy); color: #fff; }
+    .hd-flow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+    @media (min-width: 768px) { .hd-flow { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
     @media (min-width: 768px) { .hd-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } .hd-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (min-width: 1200px) { .hd-stats { grid-template-columns: repeat(6, minmax(0, 1fr)); } .hd-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 </style>
@@ -96,6 +102,46 @@
             <a class="hd-stat" href="{{ route('leave.hr') }}" style="--c:#e6a100"><div class="l">Leave to approve</div><div class="v">{{ $leave['pending'] }}</div><div class="s">pending requests</div></a>
         @endif
         <a class="hd-stat" href="#probation" style="--c:#6f42c1"><div class="l">Probation ending</div><div class="v">{{ $probationDue->count() }}</div><div class="s">in 30 days or overdue</div></a>
+    </div>
+
+    {{-- Joinings, exits and pending letters --}}
+    <div class="kp-panel" id="flow">
+        <div class="kp-panel-h"><h2><i class="bx bx-transfer-alt"></i>Joinings, exits and letters</h2><span class="kp-note">{{ $flow['start'] ? $flow['start']->format('d M Y').' – '.$flow['end']->format('d M Y') : 'since the start' }}</span></div>
+        <div class="kp-panel-b">
+            <div class="hd-period">
+                @foreach($flow['periods'] as $k => $label)
+                    <a href="{{ route('hr.dashboard', ['period' => $k]) }}#flow" class="{{ $flow['period'] === $k ? 'on' : '' }}">{{ $label }}</a>
+                @endforeach
+            </div>
+            <div class="hd-flow">
+                <a class="hd-stat" href="{{ route('users.index') }}" style="--c:#1a7f3c"><div class="l">Total joinings</div><div class="v">{{ number_format($flow['joined']) }}</div><div class="s">by joining date</div></a>
+                <a class="hd-stat" href="{{ route('users.index') }}" style="--c:#b42318"><div class="l">Total exits</div><div class="v">{{ number_format($flow['exited']) }}</div><div class="s">by leaving date</div></a>
+                @foreach($flow['pending'] as $type => $p)
+                    <a class="hd-stat" href="#pending-{{ $type }}" data-open-pane="pend-{{ $type }}" style="--c:#e6a100"><div class="l">{{ $p['label'] }} letters pending</div><div class="v">{{ $p['people']->count() }}</div><div class="s">active joiners not issued one</div></a>
+                @endforeach
+            </div>
+            @if($flow['pending'])
+                <div class="hd-tabs" data-tabs>
+                    @foreach($flow['pending'] as $type => $p)
+                        <button type="button" data-pane="pend-{{ $type }}" class="{{ $loop->first ? 'on' : '' }}" id="pending-{{ $type }}">{{ $p['label'] }} pending · {{ $p['people']->count() }}</button>
+                    @endforeach
+                </div>
+                @foreach($flow['pending'] as $type => $p)
+                    <div class="hd-pane {{ $loop->first ? 'on' : '' }}" id="pend-{{ $type }}">
+                        @forelse($p['people']->take(30) as $u)
+                            <a class="hd-row" href="{{ route('letters.create', array_filter(['user_id' => $u->id, 'template_id' => $p['template_id']])) }}">
+                                {!! $avatar($u, 30) !!}
+                                <div class="bd"><div class="t">{{ $u->name }}</div><div class="m">{{ $u->designation?->name ?: 'No designation' }} · joined {{ F::date($u->joining_date, 'd M Y') }}</div></div>
+                                <span class="hd-tag gold">Issue</span>
+                            </a>
+                        @empty
+                            <div class="kp-empty">Everyone who joined in this period has a {{ strtolower($p['label']) }} letter.</div>
+                        @endforelse
+                        @if($p['people']->count() > 30)<div class="hd-more">+ {{ $p['people']->count() - 30 }} more</div>@endif
+                    </div>
+                @endforeach
+            @endif
+        </div>
     </div>
 
     <div class="hd-grid two mb-3">
@@ -284,6 +330,9 @@ document.querySelectorAll('[data-tabs]').forEach(function (tabs) {
         tabs.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); });
         b.closest('.kp-panel-b').querySelectorAll('.hd-pane').forEach(function (p) { p.classList.toggle('on', p.id === b.dataset.pane); });
     });
+});
+document.querySelectorAll('[data-open-pane]').forEach(function (a) {
+    a.addEventListener('click', function () { var b = document.querySelector('[data-pane="' + a.dataset.openPane + '"]'); if (b) b.click(); });
 });
 </script>
 @endsection

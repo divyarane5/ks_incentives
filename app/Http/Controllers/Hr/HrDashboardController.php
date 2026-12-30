@@ -105,6 +105,35 @@ class HrDashboardController extends Controller
             ];
         }
 
+        // Joinings, exits and pending letters for a chosen period (default: this financial year)
+        $periods = ['month' => 'This month', 'fy' => 'This FY ('.LeaveService::fy($today).')', 'lastfy' => 'Last FY ('.LeaveService::fy($today->copy()->subYear()).')', 'all' => 'All time'];
+        $period = array_key_exists($request->query('period'), $periods) ? $request->query('period') : 'fy';
+        [$pStart, $pEnd] = match ($period) {
+            'month' => [$today->copy()->startOfMonth(), $today->copy()->endOfMonth()],
+            'fy' => LeaveService::fyRange(LeaveService::fy($today)),
+            'lastfy' => LeaveService::fyRange(LeaveService::fy($today->copy()->subYear())),
+            default => [null, null],
+        };
+        $inPeriod = function ($q, $col) use ($pStart, $pEnd) {
+            return $pStart ? $q->whereBetween($col, [$pStart->toDateString(), $pEnd->toDateString()]) : $q->whereNotNull($col);
+        };
+        $flow = [
+            'periods' => $periods, 'period' => $period, 'start' => $pStart, 'end' => $pEnd,
+            'joined' => $inPeriod(User::query(), 'joining_date')->count(),
+            'exited' => $inPeriod(User::query(), 'leaving_date')->where('leaving_date', '<=', $today->toDateString())->count(),
+            'pending' => [],
+        ];
+        if ($has('issued_letters')) {
+            // Active people who joined in the period and have never been issued that letter
+            $pool = $active->filter(fn ($u) => $u->joining_date && (! $pStart || Carbon::parse($u->joining_date)->between($pStart, $pEnd)));
+            foreach (['offer' => 'Offer', 'appointment' => 'Appointment'] as $type => $label) {
+                $done = IssuedLetter::where('type', $type)->pluck('user_id')->unique()->flip();
+                $people = $pool->reject(fn ($u) => $done->has($u->id))->sortByDesc('joining_date')->values();
+                $tpl = \App\Models\LetterTemplate::where('type', $type)->where('active', true)->orderByDesc('id')->value('id');
+                $flow['pending'][$type] = ['label' => $label, 'people' => $people, 'template_id' => $tpl];
+            }
+        }
+
         // Profiles missing key details
         $gaps = collect([
             ['Date of birth', fn ($u) => ! $u->dob],
@@ -118,6 +147,6 @@ class HrDashboardController extends Controller
             ->filter(fn ($g) => $g['people']->count())->values();
 
         return view('hr.dashboard', compact('head', 'byDept', 'byCompany', 'byLocation', 'gender', 'joiners', 'noticePeriod',
-            'probationDue', 'leave', 'celebrations', 'posted', 'salary', 'letters', 'gaps', 'today'));
+            'probationDue', 'leave', 'celebrations', 'posted', 'salary', 'letters', 'gaps', 'today', 'flow'));
     }
 }
