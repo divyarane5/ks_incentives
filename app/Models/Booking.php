@@ -17,6 +17,16 @@ class Booking extends Model
 
         static::creating(function ($model) {
             $model->created_by = is_object(Auth::user()) ? Auth::user()->id : 1;
+            // Brokerage and collection totals start at 0 (filled in on approval / when invoiced)
+            foreach (['base_brokerage_percent', 'site_ladder_percent', 'aop_ladder_percent', 'total_brokerage_percent',
+                'current_effective_amount', 'additional_kicker', 'passback', 'final_revenue', 'amount_receivable', 'tds_amount',
+                'total_invoice_percent', 'total_invoice_amount', 'total_gst_amount', 'total_grand_invoice_amount',
+                'total_actual_receipt_amount', 'total_received_amount', 'pending_collection_amount',
+                'pending_brokerage_percent', 'pending_brokerage_amount'] as $field) {
+                if ($model->getAttribute($field) === null) {
+                    $model->setAttribute($field, 0);
+                }
+            }
         });
 
         // Save the TL / Sr. TL / CH as they were on the booking date, unless someone set them by hand.
@@ -51,6 +61,8 @@ class Booking extends Model
                 'booking_date',
                 'project_id',
                 'booking_confirm',
+                'additional_kicker',
+                'passback',
             ])) {
                 app(\App\Services\BrokerageCalculationService::class)->recalculateForBooking($booking);
             }

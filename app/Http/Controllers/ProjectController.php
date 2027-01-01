@@ -213,7 +213,7 @@ class ProjectController extends Controller
         return view('project.edit', compact('project','developers'));
     }
 
-    public function update(Request $request, $id)
+    public function update(ProjectRequest $request, $id)
     {
         $project = Project::findOrFail($id);
 
@@ -250,13 +250,22 @@ class ProjectController extends Controller
             }
         }
 
+        // Base % or site ladder may have changed: re-run brokerage on this project's bookings.
+        app(\App\Services\BrokerageCalculationService::class)->recalculateProject($project->id);
+
         return redirect()->route('project.index')
-            ->with('success','Project updated successfully.');
+            ->with('success','Project updated successfully. Brokerage on its bookings was worked out again.');
     }
 
     public function destroy($id)
     {
-        Project::where('id', $id)->delete();
+        $project = Project::findOrFail($id);
+        $bookings = \App\Models\Booking::where('project_id', $id)->count();
+        if ($bookings) {
+            return redirect()->route('project.index')->with('error', 'Not deleted: ' . e($project->name) . ' has '
+                . $bookings . ' booking(s). Move or delete those first.');
+        }
+        $project->delete();
 
         return redirect()->route('project.index')
             ->with('success', 'Project Deleted Successfully');

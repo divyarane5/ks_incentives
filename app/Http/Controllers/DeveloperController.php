@@ -306,32 +306,41 @@ class DeveloperController extends Controller
                 ]);
             }
         }
-        $developer->billingEntities()->delete();
-        // 🔥 Recreate Billing Entities
-        if ($request->entity_name) {
-
-            foreach ($request->entity_name as $key => $entityName) {
-
-                if (
-                    empty($request->entity_name[$key]) &&
-                    empty($request->gstin[$key])
-                ) {
-                    continue;
-                }
-
-                $developer->billingEntities()->create([
-                    'entity_name' => $entityName,
-                    'gstin'       => $request->gstin[$key] ?? null,
-                ]);
+        // Billing entities: change the existing ones in place, so invoices that point at them keep their link.
+        $keep = [];
+        foreach ((array) $request->entity_name as $key => $entityName) {
+            $entityName = trim((string) $entityName);
+            $gstin = trim((string) ($request->gstin[$key] ?? ''));
+            if ($entityName === '' && $gstin === '') {
+                continue;
             }
+            $entityId = $request->entity_id[$key] ?? null;
+            $entity = $entityId ? $developer->billingEntities()->find($entityId) : null;
+            if ($entity) {
+                $entity->update(['entity_name' => $entityName, 'gstin' => $gstin ?: null]);
+            } else {
+                $entity = $developer->billingEntities()->create(['entity_name' => $entityName, 'gstin' => $gstin ?: null]);
+            }
+            $keep[] = $entity->id;
         }
+        $developer->billingEntities()->whereNotIn('id', $keep ?: [0])->delete();
+
+        // AOP ladder changed: re-run brokerage on this developer's bookings.
+        app(\App\Services\BrokerageCalculationService::class)->recalculateDeveloper($developer->id);
 
         return redirect()->route('developer.index')
             ->with('success', 'Developer updated successfully.');
     }
     public function destroy($id)
     {
-        Developer::where('id', $id)->delete();
+        $developer = Developer::findOrFail($id);
+        $bookings = \App\Models\Booking::where('developer_id', $id)->count();
+        $projects = \App\Models\Project::where('developer_id', $id)->count();
+        if ($bookings || $projects) {
+            return redirect()->route('developer.index')->with('error', 'Not deleted: ' . e($developer->name) . ' has '
+                . $projects . ' project(s) and ' . $bookings . ' booking(s). Move or delete those first.');
+        }
+        $developer->delete();
         return redirect()->route('developer.index')->with('success', 'Developer Deleted Successfully');
     }
 }

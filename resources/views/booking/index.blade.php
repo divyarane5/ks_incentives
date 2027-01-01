@@ -82,6 +82,7 @@
 </style>
 <div id="statusMsg" style="position:fixed; top:20px; right:20px; z-index:9999;"></div>
 <div class="container-xxl flex-grow-1 container-p-y kp bk">
+   @include('include.form-errors')
 
    {{-- ================= HEADER ================= --}}
    <div class="kp-hero">
@@ -302,7 +303,7 @@
                      <input type="text" id="total_brokerage_percent" class="form-control" readonly>
                   </div>
                   <div class="col-md-4">
-                     <label>Final Revenue(Total Brokerage + Additional Kicker)</label>
+                     <label>Final revenue (brokerage + kicker − passback)</label>
                      <input type="text" id="total_brokerage_amount" class="form-control" readonly>
                   </div>
                </div>
@@ -332,6 +333,7 @@
                 </tbody>
             </table>
                 </div>
+               @can('payment-create')
                <hr>
                <h6>Add New Invoice</h6>
                <div class="row">
@@ -425,17 +427,23 @@
                         readonly
                         class="form-control">
                   </div>
+                  <div class="col-12 mb-2">
+                     <div class="d-flex flex-wrap align-items-center gap-2 p-2 rounded" style="background:#f6f8fb">
+                        <span class="small text-muted flex-grow-1">Payment already received? Fill in what reached the bank (leave empty if not paid yet).</span>
+                        <button type="button" class="btn btn-sm btn-outline-success" id="fillFullPayment"><i class="bx bx-check-double"></i> Fill full payment</button>
+                     </div>
+                  </div>
                   <div class="col-md-6 mb-3">
                     <label>Amount Received from Developer (Incl. GST)</label>
                     <input type="number"
                         name="actual_receipt_amount"
                         id="actual_receipt_amount"
-                        class="form-control" step="0.01"
+                        class="form-control" step="0.01" min="0"
                         >
                 </div>
                   <div class="col-md-6 mb-3">
                      <label>Developer Billing Entity</label>
-                     <select name="developer_billing_entity_id" 
+                     <select name="developer_billing_entity_id" id="add_billing_entity"
                         class="form-control">
                         <option value="">Select Billing Entity</option>
                         @foreach($developerBillingEntities as $entity)
@@ -512,11 +520,16 @@
                         class="form-control"></textarea>
                   </div>
                </div>
+               @endcan
             </div>
             <div class="modal-footer">
+               @can('payment-create')
                <button type="submit" class="btn btn-success" id="savePaymentBtn">
                Save Payment
                </button>
+               @else
+               <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button>
+               @endcan
             </div>
          </form>
       </div>
@@ -562,8 +575,7 @@
                     <select
                         name="developer_billing_entity_id"
                         id="edit_developer_billing_entity_id"
-                        class="selectpicker form-select"
-                        data-live-search="true">
+                        class="form-select">
                         <option value="">Select Entity</option>
                         @foreach($developerBillingEntities as $entity)
                         <option value="{{ $entity->id }}">
@@ -734,6 +746,7 @@
                 </div>
             </div>
             <div class="modal-footer">
+               <button type="button" class="btn btn-sm btn-outline-success me-auto" id="fillFullPaymentEdit"><i class="bx bx-check-double"></i> Fill full payment</button>
                <button type="submit"
                   class="btn btn-success">
                Update Payment
@@ -1165,6 +1178,13 @@
         $('#grand_invoice_amount').val('');
 
         $('#addPaymentModal input[name="invoice_date"]').val('');
+        $('#addPaymentModal input[name="invoice_number"]').val('');
+        $('#addPaymentModal input[name="invoice_file"]').val('');
+        $('#actual_receipt_amount').val('');
+        $('#addPaymentModal input[name="credit_note_number"], #addPaymentModal input[name="credit_note_date"]').val('');
+        $('#addPaymentModal textarea[name="credit_note_reason"]').val('');
+        $('#addPaymentModal .credit-note-fields').addClass('d-none');
+        $('#cgst_percent, #sgst_percent').val(9);
         $('#addPaymentModal input[name="bank_received_amount"]').val('');
         $('#addPaymentModal input[name="bank_received_date"]').val('');
         $('#addPaymentModal input[name="tds_amount"]').val('');
@@ -1183,6 +1203,8 @@
         totalInvoiceUsed = 0;
 
         let booking_id = $(this).data('id');
+        rsCurrentDeveloper = String($(this).data('developer') || '');
+        rsLoadBillingEntities(rsCurrentDeveloper, '#add_billing_entity', '');
         let agreement = $(this).data('agreement');
         let percent = $(this).data('percent');
         let brokerage = $(this).data('brokerage');
@@ -1208,7 +1230,7 @@
         /* ================= HISTORY AJAX ================= */
 
         $('#paymentHistory').html(
-            '<tr><td colspan="6" class="text-center">Loading...</td></tr>'
+            '<tr><td colspan="13" class="text-center">Loading...</td></tr>'
         );
 
         $.get(
@@ -1280,7 +1302,7 @@
                         if (p.invoice_file) {
 
                             fileBtn = `
-                                <a href="{{ asset('storage') }}/${p.invoice_file}"
+                                <a href="{{ asset('storage') }}/${encodeURI(p.invoice_file)}"
                                     target="_blank"
                                     class="btn btn-sm btn-info">
                                     View File
@@ -1297,8 +1319,8 @@
                                 data-total_brokerage_percent="${percent}"
                                 data-old_invoice_percent="${p.invoice_percent || 0}"
 
-                                data-invoice_number="${p.invoice_number || ''}"
-                                data-invoice_type="${p.invoice_type || 'invoice'}"
+                                data-invoice_number="${rsEsc(p.invoice_number || '')}"
+                                data-invoice_type="${rsEsc(p.invoice_type || 'tax_invoice')}"
 
                                 data-developer_billing_entity_id="${p.developer_billing_entity_id || ''}"
                                 data-company_bank_account_id="${p.company_bank_account_id || ''}"
@@ -1323,12 +1345,12 @@
 
                                 data-tds_amount="${p.tds_amount || ''}"
 
-                                data-credit_note_date="${p.credit_note_date || ''}"
-                                data-credit_note_reason="${p.credit_note_reason || ''}"
-                                data-credit_note_number="${p.credit_note_number || ''}"
-                                data-status="${p.status || ''}"
-                                data-remarks="${p.remarks || ''}"
-                                data-invoice_file="${p.invoice_file || ''}">
+                                data-credit_note_date="${rsEsc(p.credit_note_date || '')}"
+                                data-credit_note_reason="${rsEsc(p.credit_note_reason || '')}"
+                                data-credit_note_number="${rsEsc(p.credit_note_number || '')}"
+                                data-status="${rsEsc(p.status || '')}"
+                                data-remarks="${rsEsc(p.remarks || '')}"
+                                data-invoice_file="${rsEsc(p.invoice_file || '')}">
                                 Edit
                             </button>
                         `;
@@ -1336,9 +1358,9 @@
                         html += `
                             <tr>
 
-                                <td>${p.invoice_number ?? '-'}</td>
+                                <td>${rsEsc(p.invoice_number || '-')}</td>
 
-                                <td>${p.invoice_type ?? '-'}</td>
+                                <td>${rsEsc(({tax_invoice: 'Tax invoice', proforma: 'Proforma', credit_note: 'Credit note'})[p.invoice_type] || p.invoice_type || '-')}</td>
 
                                 <td>
                                     ${
@@ -1387,13 +1409,13 @@
                                 </td>
 
                                 <td>
-                                    ${p.invoice_date || '-'}
+                                    ${rsDate(p.invoice_date)}
                                     <br>
                                     ${fileBtn}
                                 </td>
 
                                 <td>
-                                    ${actionBtn}
+                                    ${RS_CAN_EDIT_PAYMENT ? actionBtn : ''}
                                 </td>
 
                             </tr>
@@ -1502,8 +1524,7 @@
             $(this).data('company_bank_account_id') || ''
         );
 
-        $('#edit_developer_billing_entity_id')
-            .selectpicker('val', entityId);
+        rsLoadBillingEntities(rsCurrentDeveloper, '#edit_developer_billing_entity_id', entityId);
 
         $('#edit_company_bank_account_id')
             .val(bankId)
@@ -1558,7 +1579,7 @@
             parseFloat($(this).data('sgst_amount')) || 0;
         let gstAmount =
             parseFloat($(this).data('total_gst_amount')) || 0;
-        if(cgstAmount == 0 && sgstAmount == 0 && invoiceAmount > 0){
+        if(cgstAmount == 0 && sgstAmount == 0 && invoiceAmount > 0 && $(this).data('invoice_type') !== 'proforma'){
 
             cgstAmount = invoiceAmount * 0.09;
             sgstAmount = invoiceAmount * 0.09;
@@ -1604,6 +1625,10 @@
             $(this).data('credit_note_reason')
         );
 
+        $('#edit_credit_note_number').val(
+            $(this).data('credit_note_number')
+        );
+
         $('#edit_remarks').val(
             $(this).data('remarks')
         );
@@ -1612,7 +1637,7 @@
         if(invoiceFile){
 
             $('#existingInvoiceFile').html(`
-                <a href="{{ asset('storage') }}/${invoiceFile}"
+                <a href="{{ asset('storage') }}/${encodeURI(invoiceFile)}"
                 target="_blank"
                 class="btn btn-info btn-sm mt-2">
                 View Existing Invoice
@@ -1626,17 +1651,13 @@
             );
         }
 
-        if ($('#edit_invoice_type').val() === 'credit_note') {
-            $('.credit-note-fields').removeClass('d-none');
-        } else {
-            $('.credit-note-fields').addClass('d-none');
-        }
+        $('#receivePaymentModal .credit-note-fields').toggleClass('d-none', $('#edit_invoice_type').val() !== 'credit_note');
 
         $('#receivePaymentModal').modal('show');
 
     });
 
-    $(document).on('change', 'select[name="invoice_type"]', function () {
+    $(document).on('change', '#addPaymentModal select[name="invoice_type"]', function () {
 
         let type = $(this).val();
 
@@ -1676,14 +1697,8 @@
     });
     /* ================= CREDIT NOTE TOGGLE ================= */
 
-    $(document).on('change', '#edit_invoice_type', function () {
-
-        if ($(this).val() === 'credit_note') {
-            $('.credit-note-fields').removeClass('d-none');
-        } else {
-            $('.credit-note-fields').addClass('d-none');
-        }
-
+    $(document).on('change', 'select[name="invoice_type"]', function () {
+        $(this).closest('.modal').find('.credit-note-fields').toggleClass('d-none', $(this).val() !== 'credit_note');
     });
 
    /* =====================================================
@@ -1752,12 +1767,6 @@
     let remainingAllowed =
         totalBrokeragePercent - totalInvoiceUsed;
 
-    console.log({
-        totalBrokeragePercent,
-        totalInvoiceUsed,
-        remainingAllowed,
-        enteredPercent: percent
-    });
 
     if (percent > remainingAllowed) {
 
@@ -1812,21 +1821,31 @@
         $('#total_gst_amount').val(totalGST.toFixed(2));
         $('#grand_invoice_amount').val(grandTotal.toFixed(2));
 
-        // TDS
-        let tds = invoiceAmount * 0.02;
-
-        // Amount received from developer (after TDS deduction)
-        let actualReceipt = grandTotal - tds;
-
-        // Brokerage received after TDS
-        let bankReceipt = invoiceAmount - tds;
-
-        $('#actual_receipt_amount').val(actualReceipt.toFixed(2));
-
-        $('input[name="tds_amount"]').val(tds.toFixed(2));
-
-        $('input[name="bank_received_amount"]').val(bankReceipt.toFixed(2));
+        // Receipts are NOT filled here: a new invoice is unpaid until money reaches the bank.
+        // "Fill full payment" fills them when it is actually paid.
     }
+
+    // Full payment = grand invoice less 2% TDS on the invoice amount (before GST)
+    function rsFillFullPayment(prefix) {
+        let invoiceAmount = parseFloat($(prefix.invoice).val()) || 0;
+        let gst = parseFloat($(prefix.gst).val()) || 0;
+        let tds = Math.round(invoiceAmount * 0.02 * 100) / 100;
+        $(prefix.actual).val((invoiceAmount + gst - tds).toFixed(2));
+        $(prefix.tds).val(tds.toFixed(2));
+        $(prefix.bank).val((invoiceAmount - tds).toFixed(2));
+        if (!$(prefix.date).val()) {
+            $(prefix.date).val(new Date().toISOString().slice(0, 10)).trigger('focus');
+        }
+    }
+    $(document).on('click', '#fillFullPayment', function () {
+        rsFillFullPayment({ invoice: '#invoice_amount', gst: '#total_gst_amount', actual: '#actual_receipt_amount',
+            tds: '#addPaymentModal input[name="tds_amount"]', bank: '#addPaymentModal input[name="bank_received_amount"]',
+            date: '#addPaymentModal input[name="bank_received_date"]' });
+    });
+    $(document).on('click', '#fillFullPaymentEdit', function () {
+        rsFillFullPayment({ invoice: '#edit_invoice_amount', gst: '#edit_total_gst_amount', actual: '#edit_actual_receipt_amount',
+            tds: '#edit_tds_amount', bank: '#edit_received_amount', date: '#edit_received_date' });
+    });
     $(document).on(
         'keyup change',
         '#invoice_amount,#cgst_percent,#sgst_percent',
@@ -1859,19 +1878,7 @@
         $('#edit_sgst_amount').val(sgstAmount.toFixed(2));
         $('#edit_total_gst_amount').val(totalGST.toFixed(2));
         $('#edit_grand_invoice_amount').val(grandTotal.toFixed(2));
-
-        // TDS
-        let tds = invoiceAmount * 0.02;
-
-        // Amount received from developer (after TDS deduction)
-        let actualReceipt = grandTotal - tds;
-
-        // Brokerage received after TDS
-        let bankReceipt = invoiceAmount - tds;
-
-        $('#edit_actual_receipt_amount').val(actualReceipt.toFixed(2));
-        $('#edit_tds_amount').val(tds.toFixed(2));
-        $('#edit_received_amount').val(bankReceipt.toFixed(2));
+        // Receipts stay as entered; use "Fill full payment" when it is fully paid.
     }
 
 
@@ -1895,7 +1902,6 @@
 
     $.get("{{ route('booking.projects') }}", function (data) {
 
-        console.log('Projects =>', data);
 
         let $el = $('#projectFilter');
 
@@ -1903,7 +1909,7 @@
 
         data.forEach(function (item) {
             $el.append(
-                `<option value="${item.id}">${item.name}</option>`
+                `<option value="${item.id}">${rsEsc(item.name)}</option>`
             );
         });
 
@@ -1927,7 +1933,6 @@
 
     $.get("{{ route('booking.developers') }}", function (data) {
 
-        console.log('Developers =>', data);
 
         let $el = $('#developerFilter');
 
@@ -1936,9 +1941,7 @@
         data.forEach(function (item) {
 
             $el.append(
-                `<option value="${item.id}">
-                    ${item.name}
-                </option>`
+                `<option value="${item.id}">${rsEsc(item.name)}</option>`
             );
 
         });
@@ -1965,6 +1968,14 @@
     function updateBStatus(el, bookingId) {
 
         let status = el.value;
+        let old = el.getAttribute('data-old') || '';
+        let label = el.options[el.selectedIndex].text;
+
+        if (status === 'cancelled' && !window.confirm('Cancel booking #' + bookingId + '? Its brokerage becomes 0 and the project ladder is worked out again.')) {
+            el.value = old;
+            return;
+        }
+        el.disabled = true;
 
         fetch(
             "{{ route('booking.update_bstatus') }}",
@@ -1972,6 +1983,7 @@
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
+                    "Accept": "application/json",
                     "X-CSRF-TOKEN": "{{ csrf_token() }}"
                 },
                 body: JSON.stringify({
@@ -1980,40 +1992,60 @@
                 })
             }
         )
-        .then(res => res.json())
+        .then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (data) {
+                if (!res.ok) throw new Error(data.message || ('Could not change the status (error ' + res.status + ').'));
+                return data;
+            });
+        })
         .then(data => {
-
-            $('#statusMsg').html(`
-                <div class="alert alert-success alert-dismissible fade show">
-                    ${data.message}
-                    <button type="button"
-                            class="btn-close"
-                            data-bs-dismiss="alert">
-                    </button>
-                </div>
-            `);
-
-            setTimeout(function () {
-                $('#statusMsg').html('');
-            }, 3000);
-
+            el.setAttribute('data-old', status);
+            rsStatusMsg('success', data.message || ('Booking #' + bookingId + ' is now ' + label));
+            // Brokerage and totals change with the status
+            $('#booking-datatable').DataTable().ajax.reload(null, false);
         })
         .catch(function (err) {
-            console.error(err);
+            el.value = old;
+            rsStatusMsg('danger', err.message);
+        })
+        .finally(function () {
+            el.disabled = false;
         });
     }
 
+    function rsStatusMsg(type, text) {
+        $('#statusMsg').html(
+            '<div class="alert alert-' + type + ' alert-dismissible fade show">' + rsEsc(text) +
+            '<button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>'
+        );
+        setTimeout(function () { $('#statusMsg').html(''); }, 4000);
+    }
 
-    /* ================= APPLY FILTER ================= */
+    /* ================= BILLING ENTITIES OF THE BOOKING'S DEVELOPER ================= */
 
-    $('#applyFilter').on('click', function () {
+    var rsCurrentDeveloper = '';
+    var RS_CAN_EDIT_PAYMENT = @json(auth()->user()->can('payment-edit'));
 
-        $('#booking-datatable')
-            .DataTable()
-            .ajax
-            .reload(null, false);
+    function rsLoadBillingEntities(developerId, selector, selected) {
+        let $el = $(selector);
+        $el.html('<option value="">Select billing entity</option>');
+        let done = function () {
+            $el.val(selected || '');
+            if ($el.hasClass('selectpicker')) { $el.selectpicker('refresh'); }
+        };
+        if (!developerId) { done(); return; }
+        $.get("{{ url('developer-billing') }}/" + encodeURIComponent(developerId), function (rows) {
+            (rows || []).forEach(function (r) {
+                $el.append('<option value="' + r.id + '">' + rsEsc(r.entity_name) + (r.gstin ? ' · ' + rsEsc(r.gstin) : '') + '</option>');
+            });
+            // An invoice may point at an entity no longer in the list: keep it so saving doesn't lose it
+            if (selected && !$el.find('option[value="' + selected + '"]').length) {
+                $el.append('<option value="' + rsEsc(selected) + '">Entity #' + rsEsc(selected) + ' (removed)</option>');
+            }
+            done();
+        }).fail(done);
+    }
 
-    });
 
 
     /* ================= LOAD USERS BY ROLE ================= */
@@ -2036,9 +2068,7 @@
                 data.forEach(function (item) {
 
                     $el.append(
-                        `<option value="${item.id}">
-                            ${item.name}
-                        </option>`
+                        `<option value="${item.id}">${rsEsc(item.name)}</option>`
                     );
 
                 });

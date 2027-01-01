@@ -197,6 +197,7 @@
                             </h6>
 
                             <input type="hidden" name="applicants[{{ $i }}][type]" value="{{ $applicant->type }}">
+                            <input type="hidden" name="applicants[{{ $i }}][id]" value="{{ $applicant->id }}">
 
                             {{-- BASIC DETAILS --}}
                             <div class="row mb-3">

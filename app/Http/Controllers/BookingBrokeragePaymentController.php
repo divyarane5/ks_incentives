@@ -13,11 +13,13 @@ use App\Exports\BrokeragePaymentsExport;
 
 class BookingBrokeragePaymentController extends Controller
 {
+    use \App\Traits\UserHierarchyTrait;
+
     public function __construct()
     {
         $this->middleware(
             'permission:payment-view',
-            ['only' => ['index','datatable']]
+            ['only' => ['index', 'datatable', 'export', 'summary', 'agingReport']]
         );
 
         $this->middleware(
@@ -164,6 +166,10 @@ class BookingBrokeragePaymentController extends Controller
             })
 
             ->addColumn('booking_id', function($row){
+                if (! $row->booking) {
+                    // The booking was deleted; its invoices stay on record
+                    return '<span class="text-muted" title="Booking deleted">#'.(int) $row->booking_id.' (deleted)</span>';
+                }
                 return '<a href="'.url('booking/'.$row->booking->id).'"
                     target="_blank">
                     #'.$row->booking->id.'
@@ -171,16 +177,16 @@ class BookingBrokeragePaymentController extends Controller
             })
 
             ->addColumn('client_name', function($row){
-                return $row->booking->client_name ?? '-';
+                return optional($row->booking)->client_name ?? '-';
             })
 
             ->addColumn('project_name', function($row){
-                return optional($row->booking->project)->name ?? '-';
+                return optional(optional($row->booking)->project)->name ?? '-';
             })
             ->addColumn('developer_name', function($row){
 
                 return optional(
-                    $row->booking->developer
+                    optional($row->booking)->developer
                 )->name ?? '-';
 
             })
@@ -349,17 +355,28 @@ class BookingBrokeragePaymentController extends Controller
 
     public function edit($id)
     {
-        $payment = BookingBrokeragePayment::with('booking.project')
-            ->findOrFail($id);
+        $payment = BookingBrokeragePayment::findOrFail($id);
+        $booking = Booking::withTrashed()->with(['project', 'developer'])->findOrFail($payment->booking_id);
+        $this->authorizeBookingAccess($booking);
+
+        // What the other invoices of this booking already use
+        $usedPercent = (float) BookingBrokeragePayment::where('booking_id', $booking->id)
+            ->where('id', '!=', $payment->id)->sum('invoice_percent');
+
+        $billingEntities = \App\Models\DeveloperBillingEntity::where('developer_id', $booking->developer_id)
+            ->where(fn ($q) => $q->where('status', 1)->orWhere('id', $payment->developer_billing_entity_id))
+            ->orderBy('entity_name')->get();
+        $companyBanks = \App\Models\CompanyBankAccount::orderBy('bank_name')->get();
 
         return view(
             'booking_brokerage_payments.edit',
-            compact('payment')
+            compact('payment', 'booking', 'usedPercent', 'billingEntities', 'companyBanks')
         );
     }
     public function destroy($id)
     {
         $payment = BookingBrokeragePayment::findOrFail($id);
+        $this->authorizeBookingAccess(Booking::withTrashed()->findOrFail($payment->booking_id));
 
         $bookingId = $payment->booking_id;
 
@@ -382,7 +399,9 @@ class BookingBrokeragePaymentController extends Controller
             'bank_received_date' => 'nullable|date|after_or_equal:2015-01-01|before_or_equal:' . now()->addYear()->toDateString(),
             'invoice_file' => 'nullable|file|mimes:pdf,jpg,jpeg,png,xlsx,xls|max:5120',
             'invoice_number' => 'nullable|string|max:100',
-            'invoice_type' => 'required',
+            'booking_id' => 'required|integer|exists:bookings,id,deleted_at,NULL',
+            'invoice_type' => 'required|in:tax_invoice,proforma,credit_note',
+            'actual_receipt_amount' => 'nullable|numeric|min:0',
             'developer_billing_entity_id' => 'nullable|integer',
             'company_bank_account_id' => 'nullable|integer',
 
@@ -397,24 +416,31 @@ class BookingBrokeragePaymentController extends Controller
             'credit_note_date' => 'nullable|date|after_or_equal:2015-01-01|before_or_equal:' . now()->addYear()->toDateString(),
             'credit_note_reason' => 'nullable|string',
             'credit_note_number' => 'nullable|string|max:100',
+        ], [
+            'invoice_date.after_or_equal' => 'The invoice date looks wrong (before 2015). Check the year.',
+            'bank_received_date.after_or_equal' => 'The received date looks wrong (before 2015). Check the year.',
         ]);
+        $this->requireReceivedDate($request);
         if(
             empty($request->invoice_percent) &&
             empty($request->invoice_amount) &&
             empty($request->bank_received_amount) &&
             empty($request->tds_amount)
         ){
-            return back()->with('error','Cannot save empty payment row.');
+            return back()->withInput()->with('error','Not saved: enter the invoice %, amount or a receipt.');
         }
         $totalInvoicePercent = BookingBrokeragePayment::where('booking_id',$request->booking_id)
                 ->sum('invoice_percent');
 
         $booking = Booking::findOrFail($request->booking_id);
+        $this->authorizeBookingAccess($booking);
 
-        $newPercent = $request->invoice_percent ?? 0;
+        $newPercent = (float) ($request->invoice_percent ?? 0);
 
-        if(($totalInvoicePercent + $newPercent) > $booking->total_brokerage_percent){
-            return back()->with('error','Invoice percent exceeds total brokerage limit');
+        if (round($totalInvoicePercent + $newPercent, 2) > round((float) $booking->total_brokerage_percent, 2) + 0.001) {
+            return back()->withInput()->with('error', 'Not saved: invoice % is more than what is left to invoice on booking #'
+                . $booking->id . ' (' . max(0, round($booking->total_brokerage_percent - $totalInvoicePercent, 2)) . '% left of '
+                . (float) $booking->total_brokerage_percent . '%).');
         }
         $payment = new BookingBrokeragePayment();
 
@@ -495,6 +521,10 @@ class BookingBrokeragePaymentController extends Controller
 
     public function history($id)
     {
+        $user = auth()->user();
+        abort_unless($user->can('payment-view') || $user->can('payment-create'), 403);
+        $this->authorizeBookingAccess(Booking::withTrashed()->findOrFail($id));
+
         $payments = BookingBrokeragePayment::where('booking_id',$id)
                     ->orderBy('id','desc')
                     ->get();
@@ -516,7 +546,8 @@ class BookingBrokeragePaymentController extends Controller
             'invoice_file' => 'nullable|file|mimes:pdf,jpg,jpeg,png,xlsx,xls|max:5120',
             'invoice_number' => 'nullable|string|max:100',
             // The short edit page (Brokerage payments > Edit) has no type field
-            'invoice_type' => 'sometimes|required',
+            'invoice_type' => 'sometimes|required|in:tax_invoice,proforma,credit_note',
+            'actual_receipt_amount' => 'nullable|numeric|min:0',
             'developer_billing_entity_id' => 'nullable|integer',
             'company_bank_account_id' => 'nullable|integer',
 
@@ -531,7 +562,11 @@ class BookingBrokeragePaymentController extends Controller
             'credit_note_date' => 'nullable|date|after_or_equal:2015-01-01|before_or_equal:' . now()->addYear()->toDateString(),
             'credit_note_reason' => 'nullable|string',
             'credit_note_number' => 'nullable|string|max:100',
+        ], [
+            'invoice_date.after_or_equal' => 'The invoice date looks wrong (before 2015). Check the year.',
+            'bank_received_date.after_or_equal' => 'The received date looks wrong (before 2015). Check the year.',
         ]);
+        $this->requireReceivedDate($request);
         if(
             empty($request->invoice_percent) &&
             empty($request->invoice_amount) &&
@@ -543,10 +578,11 @@ class BookingBrokeragePaymentController extends Controller
             empty($request->remarks) &&
             !$request->hasFile('invoice_file')
         ){
-            return back()->with('error','Cannot update empty payment row.');
+            return back()->withInput()->with('error','Not saved: the form was empty.');
         }
         $payment = BookingBrokeragePayment::findOrFail($id);
-        $booking = Booking::findOrFail($payment->booking_id);
+        $booking = Booking::withTrashed()->findOrFail($payment->booking_id);
+        $this->authorizeBookingAccess($booking);
 
         $usedPercent = BookingBrokeragePayment::where(
                 'booking_id',
@@ -555,13 +591,14 @@ class BookingBrokeragePaymentController extends Controller
             ->where('id', '!=', $payment->id)
             ->sum('invoice_percent');
 
-        $newPercent = $request->invoice_percent ?? 0;
+        $newPercent = (float) ($request->exists('invoice_percent') ? ($request->invoice_percent ?? 0) : $payment->invoice_percent);
 
-        if(($usedPercent + $newPercent) > $booking->total_brokerage_percent){
-
-            return back()->with(
+        if (round($usedPercent + $newPercent, 2) > round((float) $booking->total_brokerage_percent, 2) + 0.001) {
+            return back()->withInput()->with(
                 'error',
-                'Invoice percent exceeds total brokerage limit'
+                'Not saved: invoice % is more than what is left to invoice on booking #' . $booking->id
+                . ' (' . max(0, round($booking->total_brokerage_percent - $usedPercent, 2)) . '% left of '
+                . (float) $booking->total_brokerage_percent . '%).'
             );
         }
         // Only change what the form sent. The short edit page (Brokerage
@@ -574,9 +611,11 @@ class BookingBrokeragePaymentController extends Controller
             'bank_received_amount', 'actual_receipt_amount', 'bank_received_date',
             'tds_amount', 'remarks',
         ];
+        $zeroIfEmpty = ['invoice_percent', 'invoice_amount', 'bank_received_amount', 'tds_amount'];
         foreach ($fields as $field) {
             if ($request->exists($field)) {
-                $payment->{$field} = $request->input($field);
+                $value = $request->input($field);
+                $payment->{$field} = ($value === null && in_array($field, $zeroIfEmpty, true)) ? 0 : $value;
             }
         }
 
@@ -631,132 +670,20 @@ class BookingBrokeragePaymentController extends Controller
     }
 
 
+    /** Money received needs the date it reached the bank (incentives go by that date). */
+    private function requireReceivedDate(Request $request): void
+    {
+        $received = (float) $request->input('bank_received_amount', 0) + (float) $request->input('actual_receipt_amount', 0);
+        if ($received > 0 && $request->exists('bank_received_date') && ! $request->filled('bank_received_date')) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'bank_received_date' => 'Enter the bank received date for the amount received (incentives are counted by that date).',
+            ]);
+        }
+    }
+
     private function updateBookingPaymentSummary($bookingId)
     {
-        $booking = Booking::findOrFail($bookingId);
-
-        $payments = BookingBrokeragePayment::where('booking_id', $bookingId);
-
-        /*
-        |--------------------------------------------------------------------------
-        | Payment Totals
-        |--------------------------------------------------------------------------
-        */
-
-        $totalInvoicePercent = $payments->sum('invoice_percent');
-
-        $totalInvoiceAmount = $payments->sum('invoice_amount');
-
-        $totalGSTAmount = $payments->sum('total_gst_amount');
-
-        $totalGrandInvoiceAmount = $totalInvoiceAmount + $totalGSTAmount;
-
-        // Total amount received from developer (Including GST)
-        $totalActualReceiptAmount = $payments->sum('actual_receipt_amount');
-
-        // Bank receipt excluding GST (Used only for Brokerage & Incentives)
-        $totalReceivedAmount = $payments->sum('bank_received_amount');
-
-        // TDS deducted by developer
-        $totalTdsAmount = $payments->sum('tds_amount');
-
-        /*
-        |--------------------------------------------------------------------------
-        | Collection Summary
-        |--------------------------------------------------------------------------
-        */
-
-        $pendingCollectionAmount = max(
-            0,
-            $totalGrandInvoiceAmount - ($totalActualReceiptAmount + $totalTdsAmount)
-        );
-
-        /*
-        |--------------------------------------------------------------------------
-        | Brokerage Summary
-        |--------------------------------------------------------------------------
-        */
-
-        $totalBrokeragePercent = $booking->total_brokerage_percent;
-
-        $totalBrokerageAmount = $booking->final_revenue;
-
-        // Brokerage settlement = Bank Receipt + TDS
-        $totalSettledAmount = $totalReceivedAmount + $totalTdsAmount;
-
-        $pendingBrokeragePercent = max(
-            0,
-            $totalBrokeragePercent - $totalInvoicePercent
-        );
-
-        $pendingBrokerageAmount = max(
-            0,
-            $totalBrokerageAmount - $totalSettledAmount
-        );
-
-        /*
-        |--------------------------------------------------------------------------
-        | Payment Status (Invoice Collection Status)
-        |--------------------------------------------------------------------------
-        */
-
-        $totalSettledCollection =
-            $totalActualReceiptAmount +
-            $totalTdsAmount;
-
-        if ($totalSettledCollection <= 0) {
-
-            $status = 'pending';
-
-        }
-        elseif ($totalSettledCollection < $totalGrandInvoiceAmount) {
-
-            $status = 'partial';
-
-        }
-        elseif (
-            // Every invoice so far is paid, but part of the brokerage is not invoiced yet.
-            // Small rounding gaps (up to 0.05% or 1% of the amount) count as fully invoiced.
-            (float) $totalInvoicePercent + 0.05 < (float) $totalBrokeragePercent
-            && (float) $totalInvoiceAmount < 0.99 * (float) $booking->current_effective_amount
-        ) {
-
-            $status = 'partial';
-
-        }
-        else {
-
-            $status = 'completed';
-
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Update Booking Summary
-        |--------------------------------------------------------------------------
-        */
-
-        $booking->invoice_raised = $totalInvoicePercent > 0 ? 1 : 0;
-
-        // Invoice Summary
-        $booking->total_invoice_percent = round($totalInvoicePercent, 2);
-        $booking->total_invoice_amount = round($totalInvoiceAmount, 2);
-        $booking->total_gst_amount = round($totalGSTAmount, 2);
-        $booking->total_grand_invoice_amount = round($totalGrandInvoiceAmount, 2);
-
-        // Collection Summary
-        $booking->total_actual_receipt_amount = round($totalActualReceiptAmount, 2);
-        $booking->total_received_amount = round($totalReceivedAmount, 2); // Excluding GST
-        $booking->pending_collection_amount = round($pendingCollectionAmount, 2);
-
-        // Brokerage Summary
-        $booking->pending_brokerage_percent = round($pendingBrokeragePercent, 2);
-        $booking->pending_brokerage_amount = round($pendingBrokerageAmount, 2);
-
-        // Payment Status (Based on Invoice Collection)
-        $booking->payment_status = $status;
-
-        $booking->save();
+        app(\App\Services\BookingPaymentSummary::class)->refresh($bookingId);
     }
     public function summary(Request $request)
     {
@@ -834,10 +761,10 @@ class BookingBrokeragePaymentController extends Controller
                 \Carbon\Carbon::parse($payment->invoice_date)->startOfDay()
             ));
 
-            $amount =
+            $amount = max(0,
                 $payment->invoice_amount -
                 $payment->bank_received_amount -
-                $payment->tds_amount;
+                $payment->tds_amount);
 
             if($days <= 30){
 
@@ -866,13 +793,13 @@ class BookingBrokeragePaymentController extends Controller
     }
     public function getDeveloperBillingEntities($developerId)
     {
-        return \App\Models\DeveloperBillingEntity::where(
-            'developer_id',
-            $developerId
-        )->get();
+        return \App\Models\DeveloperBillingEntity::where('developer_id', $developerId)
+            ->where('status', 1)
+            ->orderBy('entity_name')
+            ->get(['id', 'entity_name', 'gstin']);
     }
     public function getCompanyBankAccounts()
     {
-        return \App\Models\CompanyBankAccount::all();
+        return \App\Models\CompanyBankAccount::orderBy('bank_name')->get(['id', 'account_name', 'bank_name']);
     }
 }

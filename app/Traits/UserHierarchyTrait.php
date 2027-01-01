@@ -37,6 +37,27 @@ trait UserHierarchyTrait
         return $ids;
     }
 
+    /** Roles that see every booking (the rest see only their own team's). */
+    public static function bookingFullAccessRoles(): array
+    {
+        return ['Superadmin', 'Super Admin', 'Admin', 'CRM', 'Accounts'];
+    }
+
+    /** Stop a user opening another team's booking by changing the number in the address. */
+    public function authorizeBookingAccess($booking, $user = null): void
+    {
+        $user = $user ?: auth()->user();
+        if (! $user) {
+            abort(403);
+        }
+        if ($user->hasAnyRole(self::bookingFullAccessRoles())) {
+            return;
+        }
+        if (! in_array((int) $booking->sales_user_id, array_map('intval', $this->getAccessibleUserIds($user)), true)) {
+            abort(403, 'This booking belongs to another team.');
+        }
+    }
+
     public function getUsersForDropdown(
         $user,
         array $businessUnitCodes = [],
