@@ -34,7 +34,19 @@
                             <div class="bd">
                                 <div class="t">{{ $l->subject ?: ucfirst($l->type).' letter' }}</div>
                                 <div class="m"><a href="{{ route('users.show', $l->user_id) }}">{{ $l->user?->name }}</a> · {{ $l->letter_date->format('d M Y') }} · {{ $l->reference }}</div>
-                                <div class="m">Issued by {{ $l->issuer?->name ?? '—' }}@if($l->signed_pdf) · <span class="text-success">Signed</span>@endif @if($l->emailed_at) · Emailed {{ $l->emailed_at->format('d M') }}@endif</div>
+                                <div class="m">Issued by {{ $l->issuer?->name ?? '—' }}@if($l->signed_pdf) · <span class="text-success">Signed</span>@endif</div>
+                                <div class="m ltr-receipt">
+                                    @if($l->acknowledged_at)
+                                        <span class="hr-status approved" title="{{ $l->acknowledged_via === 'app' ? 'In RealtySuite' : 'From the email link' }}"><i class="bx bx-check-double"></i> Acknowledged {{ $l->acknowledged_at->format('d M, h:i A') }}</span>
+                                    @elseif($l->opened_at)
+                                        <span class="hr-status pending"><i class="bx bx-show"></i> Opened {{ $l->opened_at->format('d M, h:i A') }}</span>
+                                    @elseif($l->emailed_at)
+                                        <span class="hr-status pending"><i class="bx bx-mail-send"></i> Emailed {{ $l->emailed_at->format('d M, h:i A') }}</span>
+                                    @else
+                                        <span class="hr-status cancelled">Not emailed yet</span>
+                                    @endif
+                                    @if($l->emailed_at && ($l->opened_at || $l->acknowledged_at)) <span class="text-muted">· emailed {{ $l->emailed_at->format('d M') }}</span>@endif
+                                </div>
                             </div>
                             <div class="r d-flex gap-1 flex-wrap justify-content-end">
                                 <a class="btn btn-sm btn-outline-primary" target="_blank" href="{{ route('letters.pdf', $l) }}">PDF</a>

@@ -8,10 +8,13 @@
         @forelse($letters as $l)
             <ul class="kp-list"><li>
                 <div class="ic"><i class="bx bx-file"></i></div>
-                <div class="bd"><div class="t">{{ $l->subject ?: ucfirst($l->type).' letter' }}</div><div class="m">{{ $l->letter_date->format('d M Y') }} · {{ $l->reference }}</div></div>
+                <div class="bd"><div class="t">{{ $l->subject ?: ucfirst($l->type).' letter' }}</div><div class="m">{{ $l->letter_date->format('d M Y') }} · {{ $l->reference }}@if($l->acknowledged_at) · <span class="text-success">Acknowledged {{ $l->acknowledged_at->format('d M') }}</span>@endif</div></div>
                 <div class="r d-flex gap-1">
                     <a class="btn btn-sm btn-outline-primary" target="_blank" href="{{ route('letters.pdf', $l) }}">Open</a>
                     <a class="btn btn-sm btn-outline-secondary" href="{{ route('letters.pdf', $l) }}?download=1"><i class="bx bx-download"></i></a>
+                    @if(\App\Models\IssuedLetter::tracksReceipts() && ! $l->acknowledged_at)
+                        <form method="POST" action="{{ route('letters.acknowledge', $l) }}" onsubmit="return confirm('Confirm you have received and read this letter?')">@csrf<button class="btn btn-sm btn-primary">Acknowledge</button></form>
+                    @endif
                 </div>
             </li></ul>
         @empty
