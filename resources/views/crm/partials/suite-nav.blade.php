@@ -19,6 +19,7 @@
     }
     if ($u->can('module-keybookings')) {
         $groups['KeyBookings'] = array_values(array_filter([
+            $krea && $u->can('booking-view') ? ['Bookings dashboard', route('booking.dashboard'), false] : null,
             $krea && $u->can('booking-view') ? ['Bookings', route('booking.index'), false] : null,
             $krea && $u->can('project-view') ? ['Projects & brokerage', route('project.index'), false] : null,
             $krea && $u->can('developer-view') ? ['Developers', route('developer.index'), false] : null,

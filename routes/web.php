@@ -266,6 +266,10 @@ Route::group(['middleware' => 'auth'], function () {
     | Bookings
     |--------------------------------------------------------------------------
     */
+    // KeyBookings dashboard (numbers follow the same rules as the Bookings list)
+    Route::get('booking/dashboard', [App\Http\Controllers\BookingDashboardController::class, 'index'])
+        ->name('booking.dashboard');
+
     Route::get('booking/projects', [App\Http\Controllers\BookingController::class,'projects'])
     ->name('booking.projects');
 
