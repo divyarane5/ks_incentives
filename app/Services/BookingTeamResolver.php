@@ -19,6 +19,8 @@ class BookingTeamResolver
 
     private array $roleCache = [];
 
+    private array $managerCache = [];
+
     /** @return array{tl_user_id: ?int, sr_tl_user_id: ?int, ch_user_id: ?int} */
     public function teamFor(int $salesUserId, $bookingDate): array
     {
@@ -51,6 +53,16 @@ class BookingTeamResolver
     }
 
     public function managerOn(int $userId, string $date): ?int
+    {
+        $key = $userId.'|'.$date;
+        if (array_key_exists($key, $this->managerCache)) {
+            return $this->managerCache[$key];
+        }
+
+        return $this->managerCache[$key] = $this->findManagerOn($userId, $date);
+    }
+
+    private function findManagerOn(int $userId, string $date): ?int
     {
         $fromHistory = DB::table('employee_reporting_manager_histories')
             ->where('user_id', $userId)
