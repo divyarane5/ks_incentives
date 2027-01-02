@@ -136,9 +136,9 @@
     @endforelse
 
     <p class="text-muted small mt-3">
-        A leader's cost is their own plus everyone who reported to them that month, even people who collected nothing.
+        A leader's cost is their own plus everyone who reported to them that month, even people who collected nothing. When someone changes manager during a month, that month stays with the old manager and the new manager takes them from the next month (a change dated the 1st counts from that month).
         Collected is brokerage received before GST (bank amount + TDS) by receipt date, credited to the seller and the leaders saved on the booking.
-        People are placed under the leader they reported to in the last month of the period.
+        People are listed under the leader they reported to in the last month of the period.
     </p>
 </div>
 @endsection

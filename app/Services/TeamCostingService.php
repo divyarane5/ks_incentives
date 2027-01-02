@@ -15,8 +15,9 @@ use Illuminate\Support\Facades\DB;
  *   (employee_salary_histories by effective date, users.annual_ctc when there is no history),
  *   counted only for the days worked between the joining and leaving dates.
  * Only sales people (FOS, TL, Sr. TL, CH) count. A leader's team cost = the leader's own cost +
- * everyone who sat under them that month (reporting chain at the month's end), even people
- * who collected nothing.
+ * everyone who sat under them that month, even people who collected nothing. A month belongs to
+ * the manager someone reported to on the 1st of it: a move during the month counts from the next
+ * month, a move dated the 1st counts from that month.
  *
  * Collected = brokerage received before GST (bank amount + TDS), dated by the bank receipt date
  * (invoice date when missing), credited to the FOS and to the leaders saved on the booking.
@@ -46,6 +47,8 @@ class TeamCostingService
         'ytd3' => 'April to December',
         'year' => 'Full year (April to March)',
     ];
+
+    private array $teamCache = [];
 
     public function __construct(private BookingTeamResolver $resolver)
     {
@@ -107,8 +110,9 @@ class TeamCostingService
         $leaders = [];
         $latest = [];
         foreach ($costRows as [$uid, $year, $month, $amount]) {
-            $date = Carbon::create($year, $month, 1)->endOfMonth()->toDateString();
-            $team = $this->resolver->teamFor($uid, $date);
+            // The month goes to whoever they reported to on its 1st: a change during the month
+            // counts from the next month (a change dated the 1st counts from that month).
+            $team = $this->teamCache[$uid.'|'.$year.'|'.$month] ??= $this->resolver->teamFor($uid, Carbon::create($year, $month, 1)->toDateString());
 
             $p = $people[$uid] ??= $this->personRow($uid, $users[$uid] ?? null, $roleOf[$uid]);
             $p['cost'] += $amount;
