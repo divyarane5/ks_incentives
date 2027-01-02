@@ -22,9 +22,9 @@
     $fmtDate = fn ($d) => \Carbon\Carbon::parse($d)->format('d M Y');
     $flagLabels = [
         'no_ctc' => 'No CTC entered (cost counted as ₹0)',
-        'no_salary' => 'Collected brokerage but no salary in the salary register (cost counted as ₹0)',
+        'no_salary' => 'Worked but no salary in the salary register for one or more months (those months counted as ₹0)',
         'no_joining' => 'No joining date (counted from the start of the period)',
-        'exited_no_leaving' => 'Marked left but no leaving date (not counted)',
+        'exited_no_leaving' => 'Marked left but no leaving date (no CTC cost counted from January 2027)',
     ];
 @endphp
 <style>
@@ -90,13 +90,20 @@
         </div>
     </div>
 
-    <div class="alert {{ $data['ctc'] ? 'alert-info' : 'alert-secondary' }} py-2 small">
-        @if ($data['ctc'])
-            <strong>Cost for {{ $data['fy'] }}: Annual CTC ÷ 12</strong> per month, using the CTC in force that month and only the days worked
-            (joining to leaving date). The {{ $data['fy'] }} incentive scheme doesn't use salary, so the colours are for information only.
+    @php $pool = strcmp($data['fy'], '2026-27') >= 0; @endphp
+    <div class="alert alert-secondary py-2 small">
+        @if ($data['source'] === 'register')
+            <strong>Cost: the salary register</strong> (monthly employee cost), the same figure the incentive calculation uses.
+        @elseif ($data['source'] === 'ctc')
+            <strong>Cost: Annual CTC ÷ 12</strong> per month, using the CTC in force that month and only the days worked (joining to leaving date).
         @else
-            <strong>Cost for {{ $data['fy'] }}: the salary register</strong> (monthly employee cost), the same figure the {{ $data['fy'] }}
-            incentive calculation uses. Red means the team collected less than {{ $red }} times its cost, the incentive limit.
+            <strong>Cost: salary register up to December 2026, then Annual CTC ÷ 12 from January 2027</strong>
+            (CTC in force that month, only the days worked). This period mixes both.
+        @endif
+        @if ($pool)
+            The {{ $data['fy'] }} incentive scheme is paid on revenue slabs and doesn't use salary or CTC, so the colours are for information only.
+        @else
+            Red means the team collected less than {{ $red }} times its cost, the incentive limit.
             The incentive counts from April, so pick an "April to" period to compare with it.
         @endif
     </div>

@@ -8,10 +8,10 @@ use Illuminate\Support\Facades\DB;
 /**
  * KeyEarn > Team costing: what each sales team costs against the brokerage it brings in.
  *
- * Cost
- * - FY 2025-26 and earlier: the salary register (user_salaries.total_employee_cost), the same
+ * Cost (owner, 2 Jan 2027; CTC is for this page only, incentives don't use it)
+ * - Up to December 2026: the salary register (user_salaries.total_employee_cost), the same
  *   figure the 2025-26 incentive calculation uses.
- * - FY 2026-27 onwards: Annual CTC / 12 per month, using the CTC in force that month
+ * - From January 2027: Annual CTC / 12 per month, using the CTC in force that month
  *   (employee_salary_histories by effective date, users.annual_ctc when there is no history),
  *   counted only for the days worked between the joining and leaving dates.
  * Only sales people (FOS, TL, Sr. TL, CH) count. A leader's team cost = the leader's own cost +
@@ -30,8 +30,8 @@ class TeamCostingService
 
     public const LEADER_COLUMNS = ['TL' => 'tl_user_id', 'Sr. TL' => 'sr_tl_user_id', 'CH' => 'ch_user_id'];
 
-    /** From this year the cost comes from CTC instead of the salary register. */
-    public const CTC_FROM_FY = '2026-27';
+    /** From this month (yyyymm) the cost comes from CTC instead of the salary register. */
+    public const CTC_FROM_MONTH = 202701;
 
     /** Teams collecting less than this many times their cost are shown in red (the 2025-26 incentive limit). */
     public const RED_BELOW_TIMES = 4;
@@ -54,9 +54,17 @@ class TeamCostingService
     {
     }
 
-    public static function usesCtc(string $fy): bool
+    public static function isCtcMonth(int $year, int $month): bool
     {
-        return strcmp($fy, self::CTC_FROM_FY) >= 0;
+        return $year * 100 + $month >= self::CTC_FROM_MONTH;
+    }
+
+    /** register, ctc or mixed: where the cost of the period comes from */
+    public static function source(string $fy, string $period): string
+    {
+        $kinds = array_unique(array_map(fn ($m) => self::isCtcMonth($m[0], $m[1]) ? 'ctc' : 'register', self::months($fy, $period)));
+
+        return count($kinds) > 1 ? 'mixed' : $kinds[0];
     }
 
     /** @return array<int, array{0: int, 1: int}> [year, month] for each month in the period */
@@ -85,7 +93,7 @@ class TeamCostingService
     {
         $months = self::months($fy, $period);
         [$start, $end] = self::dates($fy, $period);
-        $ctc = self::usesCtc($fy);
+        $source = self::source($fy, $period);
 
         $users = DB::table('users')->whereNull('deleted_at')
             ->select('id', 'name', 'employee_code', 'status', 'joining_date', 'leaving_date', 'annual_ctc')
@@ -101,9 +109,12 @@ class TeamCostingService
             ->all();
 
         $flags = ['no_ctc' => [], 'no_salary' => [], 'no_joining' => [], 'exited_no_leaving' => []];
-        $costRows = $ctc
-            ? $this->ctcCosts($months, $users, $roleOf, $flags)
-            : $this->registerCosts($fy, $months, $roleOf);
+        $registerMonths = array_values(array_filter($months, fn ($m) => ! self::isCtcMonth($m[0], $m[1])));
+        $ctcMonths = array_values(array_filter($months, fn ($m) => self::isCtcMonth($m[0], $m[1])));
+        $costRows = array_merge(
+            $registerMonths ? $this->registerCosts($fy, $registerMonths, $users, $roleOf, $flags) : [],
+            $ctcMonths ? $this->ctcCosts($ctcMonths, $users, $roleOf, $flags) : [],
+        );
 
         // ---------- Cost, month by month, with the team at that month's end ----------
         $people = [];
@@ -186,9 +197,6 @@ class TeamCostingService
             foreach (self::LEADER_COLUMNS as $col) {
                 $p[$col.'_name'] = $p[$col] ? ($users[$p[$col]]->name ?? '') : '';
             }
-            if (! $ctc && $p['cost'] <= 0 && $p['collection'] > 0 && $p['status'] !== 'Exited') {
-                $flags['no_salary'][$id] = $p['name'];
-            }
             $people[$id] = $p;
         }
 
@@ -253,7 +261,7 @@ class TeamCostingService
             'period' => $period,
             'start' => $start,
             'end' => $end,
-            'ctc' => $ctc,
+            'source' => $source,
             'team_id' => $teamId,
             'team_options' => $teamOptions,
             'summary' => $summary,
@@ -266,12 +274,16 @@ class TeamCostingService
     }
 
     /** @return array<int, array{0: int, 1: int, 2: int, 3: float}> [user, year, month, amount] */
-    private function registerCosts(string $fy, array $months, array $roleOf): array
+    /**
+     * Salary register rows for the months, as entered (the same figure the incentive uses).
+     * Flags sales people who worked in a month (joining to leaving date) but have no row for it.
+     */
+    private function registerCosts(string $fy, array $months, $users, array $roleOf, array &$flags): array
     {
         $monthNumbers = array_map(fn ($m) => $m[1], $months);
         $startYear = (int) substr($fy, 0, 4);
 
-        return DB::table('user_salaries')
+        $rows = DB::table('user_salaries')
             ->where('financial_year', $fy)
             ->whereIn(DB::raw('CAST(month AS UNSIGNED)'), $monthNumbers)
             ->selectRaw('user_id, CAST(month AS UNSIGNED) as m, SUM(total_employee_cost) as total')
@@ -280,6 +292,28 @@ class TeamCostingService
             ->filter(fn ($r) => isset($roleOf[(int) $r->user_id]) && (float) $r->total != 0)
             ->map(fn ($r) => [(int) $r->user_id, $r->m >= 4 ? $startYear : $startYear + 1, (int) $r->m, (float) $r->total])
             ->values()->all();
+
+        $has = [];
+        foreach ($rows as [$uid, , $m]) {
+            $has[$uid][$m] = true;
+        }
+        foreach ($roleOf as $uid => $role) {
+            $u = $users[$uid] ?? null;
+            if (! $u || in_array($u->status, ['Exited', 'Inactive', 'Onboarding'], true) && ! $u->leaving_date && ! isset($has[$uid])) {
+                continue; // left (or not started) with no dates: nothing to check against
+            }
+            foreach ($months as [$year, $month]) {
+                $mStart = Carbon::create($year, $month, 1);
+                $worked = (! $u->joining_date || Carbon::parse($u->joining_date)->lte($mStart->copy()->endOfMonth()))
+                    && (! $u->leaving_date || Carbon::parse($u->leaving_date)->gte($mStart));
+                if ($worked && ! isset($has[$uid][$month])) {
+                    $flags['no_salary'][$uid] = $u->name;
+                    break;
+                }
+            }
+        }
+
+        return $rows;
     }
 
     /** Annual CTC / 12 for the days worked in each month, with the CTC in force that month. */
