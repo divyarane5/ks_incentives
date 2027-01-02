@@ -13,7 +13,15 @@ use Illuminate\Support\Facades\Route;
 |
 */
 
-Auth::routes();
+// No self sign-up: HR adds every employee (the old /register page is switched off).
+Auth::routes(['reset' => false, 'register' => false]);
+
+// Forgot password: a 6-digit code to the official email (replaces the old reset-link emails).
+Route::get('password/reset', [App\Http\Controllers\Auth\PasswordOtpController::class, 'request'])->name('password.request');
+Route::post('password/email', [App\Http\Controllers\Auth\PasswordOtpController::class, 'send'])->name('password.email')->middleware('throttle:20,1');
+Route::get('password/code', [App\Http\Controllers\Auth\PasswordOtpController::class, 'form'])->name('password.otp');
+Route::post('password/code', [App\Http\Controllers\Auth\PasswordOtpController::class, 'verify'])->name('password.otp.verify')->middleware('throttle:20,1');
+Route::post('password/code/resend', [App\Http\Controllers\Auth\PasswordOtpController::class, 'resend'])->name('password.otp.resend')->middleware('throttle:10,1');
 
 /*
 |--------------------------------------------------------------------------
@@ -94,7 +102,8 @@ Route::get('/card/{slug}', [
     'card'
 ])->name('users.card');
 
-Route::get('/user/{id}/vcf', [
+// Save-contact file for a card. Found by the card's name link, not by a number that can be counted up.
+Route::get('/card/{slug}/vcf', [
     App\Http\Controllers\UserController::class,
     'downloadVcf'
 ])->name('user.vcf');
@@ -112,6 +121,12 @@ Route::group(['middleware' => 'auth'], function () {
     // Dashboard
     Route::get('/dashboard', [App\Http\Controllers\DashboardController::class, 'index'])
         ->name('dashboard');
+
+    // RealtySuite: who can open which module (KeyPeople), and a person's own incentive (KeyEarn)
+    Route::get('/module-access', [App\Http\Controllers\ModuleAccessController::class, 'index'])->name('module-access.index');
+    Route::post('/module-access/roles', [App\Http\Controllers\ModuleAccessController::class, 'updateRoles'])->name('module-access.roles');
+    Route::post('/module-access/user', [App\Http\Controllers\ModuleAccessController::class, 'updateUser'])->name('module-access.user');
+    Route::get('/my-incentive', [App\Http\Controllers\MyIncentiveController::class, 'show'])->name('my-incentive');
     Route::match(['get','post'],'/incentive-dashboard-view',[App\Http\Controllers\DashboardController::class,'dashboardTwo']);
     Route::get('/incentive-dashboard-view-reset',[App\Http\Controllers\DashboardController::class,'resetDashboard']);
 
@@ -131,13 +146,16 @@ Route::group(['middleware' => 'auth'], function () {
     Route::get('/import_users', [App\Http\Controllers\UserController::class, 'showImportForm'])->name('user.import.form');
     Route::post('/import_users', [App\Http\Controllers\UserController::class, 'importUser'])->name('user.import');
     
+    Route::post('users/{user}/reset-password', [App\Http\Controllers\UserController::class, 'resetPassword'])
+        ->name('users.reset-password');
+
     Route::get('users/{user}/salary', [App\Http\Controllers\UserSalaryController::class, 'index'])
     ->name('users.salary.index');
 
     Route::post('users/{user}/salary', [App\Http\Controllers\UserSalaryController::class, 'store'])
         ->name('users.salary.store');
     
-    Route::post('/update-password', [App\Http\Controllers\UserController::class, 'updatePassword'])
+    Route::post('/update-password', [App\Http\Controllers\Hr\PasswordController::class, 'update'])
     ->name('update_password')
     ->middleware('auth');
     /*
@@ -146,14 +164,14 @@ Route::group(['middleware' => 'auth'], function () {
     |--------------------------------------------------------------------------
     */
 
-    Route::resource('location', App\Http\Controllers\LocationController::class);
-    Route::resource('project', App\Http\Controllers\ProjectController::class);
-    Route::resource('developer', App\Http\Controllers\DeveloperController::class);
-    Route::resource('company-bank',  App\Http\Controllers\CompanyBankAccountController::class);
-    Route::resource('department', App\Http\Controllers\DepartmentController::class);
-    Route::resource('designation', App\Http\Controllers\DesignationController::class);
-    Route::resource('business_unit', App\Http\Controllers\BusinessUnitController::class);
-    Route::resource('mandate_projects', App\Http\Controllers\MandateProjectController::class);
+    Route::resource('location', App\Http\Controllers\LocationController::class)->except(['show']); // no detail page
+    Route::resource('project', App\Http\Controllers\ProjectController::class)->except(['show']); // no detail page
+    Route::resource('developer', App\Http\Controllers\DeveloperController::class)->except(['show']); // no detail page
+    Route::resource('company-bank',  App\Http\Controllers\CompanyBankAccountController::class)->except(['show']); // no detail page
+    Route::resource('department', App\Http\Controllers\DepartmentController::class)->except(['show']); // no detail page
+    Route::resource('designation', App\Http\Controllers\DesignationController::class)->except(['show']); // no detail page
+    Route::resource('business_unit', App\Http\Controllers\BusinessUnitController::class)->except(['show']); // no detail page
+    Route::resource('mandate_projects', App\Http\Controllers\MandateProjectController::class)->except(['show']); // no detail page
 
     /*
     |--------------------------------------------------------------------------
@@ -161,7 +179,7 @@ Route::group(['middleware' => 'auth'], function () {
     |--------------------------------------------------------------------------
     */
 
-    Route::resource('channel_partners', App\Http\Controllers\ChannelPartnerController::class);
+    Route::resource('channel_partners', App\Http\Controllers\ChannelPartnerController::class)->except(['show']); // no detail page
 
     Route::post('channel-partners/quick-store', [
         App\Http\Controllers\ChannelPartnerController::class,
@@ -253,6 +271,10 @@ Route::group(['middleware' => 'auth'], function () {
     | Bookings
     |--------------------------------------------------------------------------
     */
+    // KeyBookings dashboard (numbers follow the same rules as the Bookings list)
+    Route::get('booking/dashboard', [App\Http\Controllers\BookingDashboardController::class, 'index'])
+        ->name('booking.dashboard');
+
     Route::get('booking/projects', [App\Http\Controllers\BookingController::class,'projects'])
     ->name('booking.projects');
 
@@ -315,6 +337,18 @@ Route::group(['middleware' => 'auth'], function () {
         [App\Http\Controllers\BookingBrokeragePaymentController::class,'update']
     )->name('booking.payment.update');
 
+    Route::get(
+        'developer-billing/{developer}',
+        [App\Http\Controllers\BookingBrokeragePaymentController::class,
+        'getDeveloperBillingEntities']
+    );
+
+    Route::get(
+        'company-bank-accounts',
+        [App\Http\Controllers\BookingBrokeragePaymentController::class,
+        'getCompanyBankAccounts']
+    );
+
     /*
     |--------------------------------------------------------------------------
     | AJAX dropdown routes (IMPORTANT: must be before resource)
@@ -344,7 +378,7 @@ Route::group(['middleware' => 'auth'], function () {
     Route::resource(
         'brokerage-payments',
         App\Http\Controllers\BookingBrokeragePaymentController::class
-    );
+    )->except(['show']);
     Route::get(
         'brokerage-payments-aging',
         [App\Http\Controllers\BookingBrokeragePaymentController::class,'agingReport']
@@ -372,10 +406,20 @@ Route::group(['middleware' => 'auth'], function () {
     |--------------------------------------------------------------------------
     */
 
-    Route::resource('invoice', App\Http\Controllers\InvoiceController::class);
+    Route::resource('invoice', App\Http\Controllers\InvoiceController::class)->except(['show']); // no detail page
 
 
-    Route::resource('incentive-slabs',App\Http\Controllers\IncentiveSlabController::class);
+    Route::resource('incentive-slabs',App\Http\Controllers\IncentiveSlabController::class)->except(['show']); // no detail page
+
+    // Quarterly incentives on the year so far, with freeze
+    Route::get('incentive-ledger', [App\Http\Controllers\IncentiveLedgerController::class, 'index'])->name('incentive-ledger.index');
+    Route::post('incentive-ledger/freeze', [App\Http\Controllers\IncentiveLedgerController::class, 'freeze'])->name('incentive-ledger.freeze');
+    Route::post('incentive-ledger/unfreeze', [App\Http\Controllers\IncentiveLedgerController::class, 'unfreeze'])->name('incentive-ledger.unfreeze');
+    Route::get('incentive-ledger/export', [App\Http\Controllers\IncentiveLedgerController::class, 'export'])->name('incentive-ledger.export');
+
+    // KeyEarn: each team's cost against what it collected (Admin and Super Admin)
+    Route::get('team-costing', [App\Http\Controllers\TeamCostingController::class, 'index'])->name('team-costing.index');
+    Route::get('team-costing/export', [App\Http\Controllers\TeamCostingController::class, 'export'])->name('team-costing.export');
 
     Route::prefix('incentives')->group(function () {
 
@@ -416,7 +460,7 @@ Route::group(['middleware' => 'auth'], function () {
     |--------------------------------------------------------------------------
     */
 
-    Route::resource('expense', App\Http\Controllers\ExpenseController::class);
+    Route::resource('expense', App\Http\Controllers\ExpenseController::class)->except(['show']); // no detail page
 
     Route::post('expense/ajax/store', [
         App\Http\Controllers\ExpenseController::class,
@@ -459,7 +503,7 @@ Route::group(['middleware' => 'auth'], function () {
     |--------------------------------------------------------------------------
     */
 
-    Route::resource('payment_method', App\Http\Controllers\PaymentMethodController::class);
+    Route::resource('payment_method', App\Http\Controllers\PaymentMethodController::class)->except(['show']); // no detail page
 
     /*
     |--------------------------------------------------------------------------
@@ -488,7 +532,7 @@ Route::group(['middleware' => 'auth'], function () {
     |--------------------------------------------------------------------------
     */
 
-    Route::resource('client_response', App\Http\Controllers\ReferralClientController::class);
+    Route::resource('client_response', App\Http\Controllers\ReferralClientController::class)->only(['index', 'show', 'update']); // responses come from the public form
 
     Route::get('client_response_service', [
         App\Http\Controllers\ReferralClientController::class,
@@ -582,7 +626,7 @@ Route::group(['middleware' => 'auth'], function () {
     */
 
     Route::resource('joining_form', App\Http\Controllers\JoiningFormController::class)
-        ->except(['create', 'store']);
+        ->except(['index', 'create', 'store', 'destroy']);
 
     Route::get('joining_form/download_pdf/{id}', [
         App\Http\Controllers\JoiningFormController::class,
@@ -595,12 +639,17 @@ Route::group(['middleware' => 'auth'], function () {
     |--------------------------------------------------------------------------
     */
 
-    Route::resource('candidate', App\Http\Controllers\CandidateController::class);
+    Route::resource('candidate', App\Http\Controllers\CandidateController::class)->except(['show']); // no detail page
 
     Route::get('send_joining_form/{id}', [
         App\Http\Controllers\CandidateController::class,
         'sendJoiningForm'
     ])->name('candidate.send_form');
+
+    Route::get('candidate/{id}/share-joining-form', [
+        App\Http\Controllers\CandidateController::class,
+        'shareJoiningForm'
+    ])->name('candidate.share_form');
 
     Route::get('candidate.change_status/{id}/{status}', [
         App\Http\Controllers\CandidateController::class,
@@ -633,3 +682,6 @@ Route::get('already_responded_joining_form', [
     App\Http\Controllers\JoiningFormController::class,
     'alreadyResponded'
 ])->name('joining_form.already_responded');
+
+// KeyPeople: leave, payslips, letters
+require __DIR__.'/hr.php';

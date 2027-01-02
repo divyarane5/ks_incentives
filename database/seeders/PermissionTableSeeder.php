@@ -80,6 +80,7 @@ class PermissionTableSeeder extends Seeder
             'incentive-breakdown-view',
             'incentive-hierarchy-view',
             'incentive-ledger-view',
+            'team-costing-view',
             // 'expense-view',
             // 'expense-create',
             // 'expense-edit',

@@ -8,25 +8,56 @@ use App\Models\Candidate;
 use App\Models\JoiningForm;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Mail;
 use Webklex\PDFMerger\Facades\PDFMergerFacade as PDFMerger;
 
 class JoiningFormController extends Controller
 {
-    public function create($id)
+    /** Days a joining-form link stays valid after HR sends it. */
+    public const LINK_DAYS = 30;
+
+    /** The link HR emails to a candidate: signed, so the number in it can't be changed to open someone else's form. */
+    public static function linkFor(Candidate $candidate): string
     {
-        $id = base64_decode($id);
-        $joiningForm = JoiningForm::where('candidate_id', $id)->first();
-        if (!empty($joiningForm)) {
+        return \Illuminate\Support\Facades\URL::temporarySignedRoute(
+            'joining_form.create', now()->addDays(self::LINK_DAYS), ['id' => base64_encode((string) $candidate->id)]
+        );
+    }
+
+    public function create(Request $request, $id)
+    {
+        if (! $request->hasValidSignature()) {
+            return response()->view('joining_form.link_invalid', [], 403);
+        }
+        $id = (int) base64_decode($id);
+        $candidate = Candidate::find($id);
+        abort_unless($candidate, 404);
+        if (JoiningForm::where('candidate_id', $id)->exists() || ! in_array($candidate->status, ['ready', 'sent'], true)) {
             return redirect(route('joining_form.already_responded'));
         }
-        //Mail::to(['mita.chavan@homebazaar.com', 'vrushali.bangar@homebazaar.com', 'sanjay.more@homebazaar.com'])->send(new IndentApprovalEmail([]));
-        return view('joining_form.create', compact('id'));
+        $token = Crypt::encryptString((string) $id);
+
+        return view('joining_form.create', compact('id', 'token'));
     }
 
     public function store(JoiningFormRequest $request)
     {
-       // print_r($request->all()); exit;
+        // The candidate comes from the sealed token in the form, never from a plain number.
+        try {
+            $candidateId = (int) Crypt::decryptString((string) $request->input('candidate_token'));
+        } catch (\Throwable $e) {
+            return response()->view('joining_form.link_invalid', [], 403);
+        }
+        $candidate = Candidate::find($candidateId);
+        if (! $candidate) {
+            return response()->view('joining_form.link_invalid', [], 403);
+        }
+        if (JoiningForm::where('candidate_id', $candidateId)->exists()) {
+            return redirect(route('joining_form.already_responded'));
+        }
+        $request->merge(['candidate_id' => $candidateId]);
+
         $data = $request->only([
             'candidate_id',
             'joining_date',
@@ -67,21 +98,30 @@ class JoiningFormController extends Controller
         $joiningForm = JoiningForm::create($data);
 
         //profile photo
-        if ($request->has('photo')) {
+        if ($request->hasFile('photo')) {
             $joiningForm->photo = uploadFile($request->file('photo'), config('uploadfilepath.CANDIDATE_PROFILE_PHOTO'));
             $joiningForm->save();
         }
 
-        $candidate = Candidate::find($request->input('candidate_id'));
         $candidate->status = 'submitted';
         $candidate->save();
 
         return redirect(route('joining_form.thank_you'));
     }
 
+    /** Joining forms hold bank, ID and family details: HR only. */
+    private function hrOnly(bool $edit = false): void
+    {
+        $me = auth()->user();
+        $ok = $me && ($me->can($edit ? 'candidate-joining-form-edit' : 'candidate-view')
+            || \App\Services\LeaveService::isHr($me) || isAdmin());
+        abort_unless($ok, 403);
+    }
+
     public function show($id)
     {
-        $joiningForm = JoiningForm::where('candidate_id', $id)->latest()->first();
+        $this->hrOnly();
+        $joiningForm = JoiningForm::where('candidate_id', $id)->latest()->firstOrFail();
         return view('joining_form.show', compact('joiningForm'));
     }
 
@@ -97,12 +137,14 @@ class JoiningFormController extends Controller
 
     public function edit($candidateId)
     {
-        $joiningForm = JoiningForm::where('candidate_id', $candidateId)->latest()->first();
+        $this->hrOnly(true);
+        $joiningForm = JoiningForm::where('candidate_id', $candidateId)->latest()->firstOrFail();
         return view('joining_form.edit', compact('joiningForm'));
     }
 
     public function update(JoiningFormRequest $request, $id)
     {
+        $this->hrOnly(true);
         $data = $request->only([
             'candidate_id',
             'joining_date',
@@ -142,11 +184,11 @@ class JoiningFormController extends Controller
 
         JoiningForm::where('id', $id)->update($data);
 
-        $joiningForm = JoiningForm::find($id);
+        $joiningForm = JoiningForm::findOrFail($id);
 
         //profile photo
-        if ($request->has('photo')) {
-            if ($joiningForm->photo != "") {
+        if ($request->hasFile('photo')) {
+            if ($joiningForm->photo != "" && is_file(storage_path('app/'.$joiningForm->photo))) {
                 unlink(storage_path('app/'.$joiningForm->photo));
             }
             $joiningForm->photo = uploadFile($request->file('photo'), config('uploadfilepath.CANDIDATE_PROFILE_PHOTO'));
@@ -157,19 +199,24 @@ class JoiningFormController extends Controller
 
     public function downloadPdf($id)
     {
+        $this->hrOnly();
         $pdf = true;
-        $joiningForm = JoiningForm::where('candidate_id', $id)->latest()->first();
+        $joiningForm = JoiningForm::where('candidate_id', $id)->latest()->firstOrFail();
         $pdf = PDF::loadView('joining_form.show', compact('joiningForm', 'pdf'));
         $pdf->setOptions(['isHTML5ParserEnabled' => true, 'isRemoteEnabled' => true]);
-        $fileName = 'joining_form_'.str_replace(" ", "-", $joiningForm->first_name.'-'.$joiningForm->last_name).'.pdf';
+        $fileName = 'joining_form_'.(\Illuminate\Support\Str::slug($joiningForm->first_name.'-'.$joiningForm->last_name) ?: $joiningForm->id).'-'.\Illuminate\Support\Str::random(6).'.pdf';
+        if (! is_dir(storage_path('app/temp'))) {
+            mkdir(storage_path('app/temp'), 0775, true);
+        }
         $pdf->save(storage_path("app/temp/".$fileName));
         $pdfMerger = PDFMerger::init();
         $pdfMerger->addPDF(storage_path("app/temp/".$fileName));
-        $pdfMerger->addPDF(storage_path('app/3.PF-Form2-Revised.pdf'));
-        $pdfMerger->addPDF(storage_path('app/4PFForm.pdf'));
-        $pdfMerger->addPDF(storage_path('app/5.PolicyManual.pdf'));
-        $pdfMerger->addPDF(storage_path('app/5.PolicyManual.pdf'));
-        $pdfMerger->addPDF(storage_path('app/6.pdf'));
+        // Standard forms added after the joining form (each once; skipped if the file isn't on the server).
+        foreach (['3.PF-Form2-Revised.pdf', '4PFForm.pdf', '5.PolicyManual.pdf', '6.pdf'] as $extra) {
+            if (is_file(storage_path('app/'.$extra))) {
+                $pdfMerger->addPDF(storage_path('app/'.$extra));
+            }
+        }
         $pdfMerger->merge();
         $pdfMerger->save(storage_path("app/temp/".$fileName));
         return response()->download(storage_path("app/temp/".$fileName))->deleteFileAfterSend(true);

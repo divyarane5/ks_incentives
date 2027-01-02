@@ -38,6 +38,36 @@ class BookingBrokeragePayment extends Model
         return $this->belongsTo(Booking::class);
     }
 
+    /**
+     * A credit note takes back part of what was invoiced: its %, amount and GST are saved as
+     * positive numbers and count as minus in every total (user decision, 2 Jan 2027).
+     */
+    public function isCreditNote(): bool
+    {
+        return $this->invoice_type === 'credit_note';
+    }
+
+    /** +1 for an invoice, -1 for a credit note. */
+    public function sign(): int
+    {
+        return $this->isCreditNote() ? -1 : 1;
+    }
+
+    /** SQL sum of a column with credit notes counted as minus. */
+    public static function signedSum(string $column): string
+    {
+        return "COALESCE(SUM(CASE WHEN invoice_type = 'credit_note' THEN -{$column} ELSE {$column} END), 0)";
+    }
+
+    /** What is still to be collected on this row (0 for a credit note). */
+    public function outstanding(): float
+    {
+        if ($this->isCreditNote()) {
+            return 0;
+        }
+        return max(0, (float) $this->invoice_amount - (float) $this->bank_received_amount - (float) $this->tds_amount);
+    }
+
     public function billingEntity()
     {
         return $this->belongsTo(

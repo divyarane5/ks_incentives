@@ -10,10 +10,19 @@ use Carbon\Carbon;
 
 class UserSalaryController extends Controller
 {
+    public function __construct()
+    {
+        $this->middleware('permission:user-salary-view', ['only' => ['index']]);
+        $this->middleware('permission:user-salary-create|user-salary-edit', ['only' => ['store']]);
+    }
+
     // 1️⃣ SHOW SALARY PAGE
     public function index(User $user, Request $request)
     {
         $fy = $request->get('fy', $this->previousFY()); // Example: 2025-26
+        if (! preg_match('/^\d{4}-\d{2}$/', (string) $fy)) {
+            $fy = $this->previousFY();
+        }
         [$startYear, $shortEndYear] = explode('-', $fy);
 
         $startYear = (int) $startYear;
@@ -59,8 +68,22 @@ class UserSalaryController extends Controller
 
         $total = $existing->sum('salary_credited');
 
+        // Financial years to pick from: joining year (or 2022) up to the current year.
+        [$curStart] = explode('-', $this->currentFY());
+        $firstStart = $user->joining_date ? Carbon::parse($user->joining_date) : Carbon::create(2022, 4, 1);
+        $firstStart = $firstStart->month >= 4 ? $firstStart->year : $firstStart->year - 1;
+        $firstStart = min($firstStart, (int) $curStart, $startYear);
+        $fyOptions = [];
+        for ($y = max((int) $curStart, $startYear); $y >= $firstStart; $y--) {
+            $fyOptions[] = $y.'-'.substr((string) ($y + 1), 2);
+        }
+
+        // Approved unpaid leave per month (from KeyPeople leave), shown as a hint next to loss of pay.
+        $unpaidLeave = \Illuminate\Support\Facades\Schema::hasTable('leave_requests')
+            ? \App\Services\LeaveService::unpaidDaysByMonth($user, $fy) : [];
+
         return view('users.salary.index', compact(
-            'user', 'fy', 'months', 'total'
+            'user', 'fy', 'months', 'total', 'fyOptions', 'unpaidLeave'
         ));
     }
 
@@ -91,10 +114,27 @@ class UserSalaryController extends Controller
     public function store(Request $request, $userId)
     {
         $user = User::findOrFail($userId);
+        $request->validate([
+            'financial_year' => ['required', 'regex:/^\d{4}-\d{2}$/'],
+            'salary' => 'required|array',
+            'salary.*.*.salary_credited' => 'nullable|numeric|min:0|max:10000000',
+            'salary.*.*.pt' => 'nullable|numeric|min:0|max:100000',
+            'salary.*.*.pf' => 'nullable|numeric|min:0|max:1000000',
+            'salary.*.*.tds' => 'nullable|numeric|min:0|max:10000000',
+            'salary.*.*.extra_deduction' => 'nullable|numeric|min:0|max:10000000',
+            'salary.*.*.remarks' => 'nullable|string|max:500',
+        ], [
+            'salary.*.*.*.numeric' => 'Amounts must be numbers.',
+            'salary.*.*.*.min' => 'Amounts can\'t be negative.',
+        ]);
 
         foreach ($request->salary as $year => $months) {
 
-            foreach ($months as $month => $data) {
+            foreach ((array) $months as $month => $data) {
+                $month = (int) $month;
+                if ($month < 1 || $month > 12) {
+                    continue;
+                }
 
                 $credited = $data['salary_credited'] ?? 0;
 
@@ -144,7 +184,7 @@ class UserSalaryController extends Controller
                         'professional_tax' => $pt,
                         'pf_amount' => $pf,
                         'extra_deduction' => $lop,
-                        'tds' => $data['tds'] ?? 0,   // ✅ IMPORTANT
+                        'tds' => $tds,
                         'system_net_salary' => $standardNet,
                         'salary_credited' => $credited,
                         'total_employee_cost' => $totalCost,

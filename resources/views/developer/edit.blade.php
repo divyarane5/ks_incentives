@@ -1,6 +1,7 @@
 @extends('layouts.app')
 
 @section('content')
+@include('include.form-errors')
 
 <div class="container-xxl flex-grow-1 container-p-y">
     <h4 class="fw-bold py-3 mb-4">
@@ -45,6 +46,7 @@
                             <div class="mb-3 col-md-5">
                                 <label>Billing Entity Name</label>
 
+                                <input type="hidden" name="entity_id[]" value="{{ $entity->id }}">
                                 <input type="text"
                                     name="entity_name[]"
                                     value="{{ $entity->entity_name }}"
@@ -78,6 +80,7 @@
                             <div class="mb-3 col-md-5">
                                 <label>Billing Entity Name</label>
 
+                                <input type="hidden" name="entity_id[]" value="">
                                 <input type="text"
                                     name="entity_name[]"
                                     class="form-control">

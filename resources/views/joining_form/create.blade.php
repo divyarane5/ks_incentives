@@ -13,7 +13,7 @@
 
         <form action="{{ route('joining_form.store') }}" method="POST" enctype="multipart/form-data">
             @csrf
-            <input type="hidden" name="candidate_id" value="{{ $id }}">
+            <input type="hidden" name="candidate_token" value="{{ $token }}">
             <div class="card-body">
                 <div class="row">
                     <div class="mb-3 col-md-6">

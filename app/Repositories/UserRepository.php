@@ -15,10 +15,17 @@ class UserRepository implements UserRepositoryInterface
             ->select([
                 'users.id',
                 'users.employee_code',
+                'users.joining_date',
                 'users.name',
                 'users.first_name',
                 'users.last_name',
+                'users.middle_name',
+                'users.photo',
+                'users.official_contact',
+                'users.personal_contact',
+                'users.employment_status',
                 'users.email',
+                'users.status',
                 'users.entity as company',
                 'users.work_location_id',
                 'users.department_id',
@@ -36,6 +43,11 @@ class UserRepository implements UserRepositoryInterface
 
         if (!empty($filters['employment_status'])) {
             $query->where('users.employment_status', $filters['employment_status']);
+        }
+
+        // "New joiners" tile: joined this month or the 2 months before (same rule as the tile's count).
+        if (!empty($filters['joined_recent'])) {
+            $query->where('users.joining_date', '>=', now()->startOfMonth()->subMonths(2)->toDateString());
         }
 
         if (!empty($filters['business_unit_id'])) {
