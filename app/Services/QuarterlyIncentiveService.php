@@ -49,10 +49,10 @@ class QuarterlyIncentiveService
     public const POOL_SHARES = ['FOS' => 50.0, 'TL' => 25.0, 'Sr. TL' => 15.0, 'CH' => 10.0];
 
     /**
-     * NOT CONFIRMED YET by the owner (2026-12-03):
-     * - a level with nobody in it (e.g. FOS reports straight to a Sr. TL, so no TL): that share is
-     *   currently paid to nobody and shown as "unassigned" in the warnings;
-     * - which rules apply to Apr-Sep 2026: currently the pool scheme, with a warning on Q1 and Q2.
+     * Decided by the owner (2 Jan 2027): a level with nobody in it (e.g. no TL or no Sr. TL on the
+     * booking) is not paid to anyone; the company keeps that share. Shown as a note on the ledger.
+     *
+     * NOT CONFIRMED YET: which rules apply to Apr-Sep 2026. Currently the pool scheme, with a warning on Q1 and Q2.
      */
     public const POOL_RULES_UNCONFIRMED_QUARTERS = [1, 2];
 
@@ -313,10 +313,14 @@ class QuarterlyIncentiveService
             }
         }
 
+        $notes = [];
         foreach ($unassigned as $role => $amount) {
             if ($amount >= 1) {
-                $warnings[] = '₹'.number_format($amount, 0)." of the {$role} share is on bookings with no {$role} (the FOS reports to someone higher). Until you decide where it goes, nobody is paid it.";
+                $notes[] = 'Company keeps ₹'.number_format($amount, 0)." of the {$role} share: bookings with no {$role} (the FOS reports to someone higher). Nobody is paid it.";
             }
+        }
+        if (count($notes) > 1) {
+            $notes[] = 'Company keeps ₹'.number_format(array_sum($unassigned), 0).' in all from missing levels this quarter.';
         }
 
         // Leavers get nothing. Each quarter stands alone, so nothing earlier is taken off.
@@ -334,7 +338,7 @@ class QuarterlyIncentiveService
         $order = array_flip(self::ROLES);
         $rows = $rows->sortBy([fn ($a, $b) => $order[$a['role']] <=> $order[$b['role']], fn ($a, $b) => $b['payable'] <=> $a['payable'], fn ($a, $b) => strcmp($a['name'], $b['name'])])->values();
 
-        return ['rows' => $rows, 'warnings' => $warnings];
+        return ['rows' => $rows, 'warnings' => $warnings, 'notes' => $notes];
     }
 
     /** Saves and locks the quarter. Returns how many rows were frozen. */

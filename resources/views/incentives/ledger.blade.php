@@ -69,6 +69,9 @@
         </div>
     </div>
 
+    @foreach ($notes ?? [] as $n)
+        <div class="alert alert-secondary py-2">{{ $n }}</div>
+    @endforeach
     @foreach ($warnings as $w)
         <div class="alert alert-warning py-2">{{ $w }}</div>
     @endforeach
