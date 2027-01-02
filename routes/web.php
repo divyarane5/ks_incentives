@@ -417,6 +417,10 @@ Route::group(['middleware' => 'auth'], function () {
     Route::post('incentive-ledger/unfreeze', [App\Http\Controllers\IncentiveLedgerController::class, 'unfreeze'])->name('incentive-ledger.unfreeze');
     Route::get('incentive-ledger/export', [App\Http\Controllers\IncentiveLedgerController::class, 'export'])->name('incentive-ledger.export');
 
+    // KeyEarn: each team's cost against what it collected (Admin and Super Admin)
+    Route::get('team-costing', [App\Http\Controllers\TeamCostingController::class, 'index'])->name('team-costing.index');
+    Route::get('team-costing/export', [App\Http\Controllers\TeamCostingController::class, 'export'])->name('team-costing.export');
+
     Route::prefix('incentives')->group(function () {
 
         Route::get('/preview', [App\Http\Controllers\IncentiveController::class, 'preview'])
