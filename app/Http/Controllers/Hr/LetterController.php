@@ -114,6 +114,9 @@ class LetterController extends Controller
         $me = $request->user();
         abort_unless((int) $letter->user_id === (int) $me->id || LeaveService::isHr($me), 403);
         $letter->load(['user.designation', 'user.businessUnit']);
+        if ((int) $letter->user_id === (int) $me->id) {
+            $letter->markOpened();
+        }
         $file = Str::slug(($letter->subject ?: 'letter').'-'.$letter->user->name).'.pdf';
 
         // A copy signed with the DSC token (uploaded back by HR) wins over the generated one, unless HR asks for the unsigned copy.
@@ -173,6 +176,7 @@ class LetterController extends Controller
         } else {
             $bytes = $this->buildPdf($letter)->output();
         }
+        $letter->publicUrl(); // make the private "view and acknowledge" link the email carries
         try {
             Mail::to($to)->send(new \App\Mail\LetterMail($letter, $bytes, $file, self::companyOf($u), $me));
         } catch (\Throwable $e) {
@@ -311,6 +315,11 @@ class LetterController extends Controller
         if ($resign) {
             $letter->signed_pdf = null;
         }
+        // Changed text needs a fresh acknowledgement.
+        if (IssuedLetter::tracksReceipts() && $letter->acknowledged_at && $letter->isDirty(['subject', 'body', 'letter_date'])) {
+            $letter->acknowledged_at = null;
+            $letter->acknowledged_via = null;
+        }
         $letter->save();
 
         return redirect()->route('letters.index', ['user_id' => $letter->user_id])
@@ -331,6 +340,57 @@ class LetterController extends Controller
         $letters = IssuedLetter::where('user_id', $request->user()->id)->latest('letter_date')->get();
 
         return view('hr.letters.mine', compact('letters'));
+    }
+
+    /** The person acknowledges their own letter from KeyMe > My letters. */
+    public function acknowledgeMine(Request $request, IssuedLetter $letter)
+    {
+        abort_unless((int) $letter->user_id === (int) $request->user()->id, 403);
+        $letter->acknowledge('app');
+
+        return back()->with('success', 'Thank you. HR can see that you have received this letter.');
+    }
+
+    /** Private link from the email: no sign-in, so it also works for offer letters before joining. */
+    public function publicShow(string $token)
+    {
+        $letter = $this->byToken($token);
+        $letter->markOpened();
+
+        return view('hr.letters.public', ['letter' => $letter, 'token' => $token, 'company' => self::companyOf($letter->user)]);
+    }
+
+    public function publicPdf(Request $request, string $token)
+    {
+        $letter = $this->byToken($token);
+        $letter->markOpened();
+        $letter->load(['user.designation', 'user.businessUnit']);
+        $file = Str::slug(($letter->subject ?: 'letter').'-'.$letter->user->name).'.pdf';
+        $inline = $request->boolean('download') ? 'attachment' : 'inline';
+        if ($letter->signed_pdf && Storage::disk('public')->exists($letter->signed_pdf)) {
+            return Storage::disk('public')->response($letter->signed_pdf, $file, ['Content-Type' => 'application/pdf'], $inline);
+        }
+        $pdf = $this->buildPdf($letter);
+
+        return $request->boolean('download') ? $pdf->download($file) : $pdf->stream($file);
+    }
+
+    public function publicAcknowledge(string $token)
+    {
+        $letter = $this->byToken($token);
+        $letter->acknowledge('link');
+
+        return redirect()->route('letters.public', $token);
+    }
+
+    private function byToken(string $token): IssuedLetter
+    {
+        abort_unless(IssuedLetter::tracksReceipts() && strlen($token) >= 40, 404);
+
+        $letter = IssuedLetter::with('user')->where('view_token', $token)->firstOrFail();
+        abort_unless($letter->user, 404);
+
+        return $letter;
     }
 
     private function hrOnly(Request $request): User

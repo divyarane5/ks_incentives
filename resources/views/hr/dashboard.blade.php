@@ -293,6 +293,27 @@
             <div class="kp-panel-b">
                 @if($letters)
                     <div class="hd-money"><div><div class="l">Issued this month</div><div class="v">{{ $letters['month'] }}</div></div><div><div class="l">Signature</div><div class="v" style="font-size:.9rem">{!! $letters['signature'] ? '<span class="text-success">Set up</span>' : '<a href="'.route('letters.signatory.edit').'">Add one</a>' !!}</div></div></div>
+                    @if($letters['receipts'])
+                        <div class="small fw-bold text-muted mt-1 mb-1">Acknowledged</div>
+                        @forelse($letters['acked'] as $l)
+                            <a class="hd-row" href="{{ route('letters.index', ['user_id' => $l->user_id]) }}">
+                                <span class="hd-av" style="width:30px;height:30px;border-radius:8px;background:#e7f6ec;color:#1a7f3c"><i class="bx bx-check-double"></i></span>
+                                <div class="bd"><div class="t">{{ $l->user?->name }}</div><div class="m">{{ $l->subject ?: ucfirst($l->type).' letter' }} · {{ $l->acknowledged_at->format('d M, h:i A') }}</div></div>
+                            </a>
+                        @empty
+                            <div class="small text-muted mb-2">No acknowledgements yet.</div>
+                        @endforelse
+                        <div class="small fw-bold text-muted mt-2 mb-1">Emailed, waiting for acknowledgement ({{ $letters['waiting_count'] }})</div>
+                        @forelse($letters['waiting'] as $l)
+                            <a class="hd-row" href="{{ route('letters.index', ['user_id' => $l->user_id]) }}">
+                                <span class="hd-av" style="width:30px;height:30px;border-radius:8px;background:#fff4e0;color:#9a5b00"><i class="bx {{ $l->opened_at ? 'bx-show' : 'bx-time' }}"></i></span>
+                                <div class="bd"><div class="t">{{ $l->user?->name }}</div><div class="m">{{ $l->subject ?: ucfirst($l->type).' letter' }} · emailed {{ $l->emailed_at->format('d M') }}{{ $l->opened_at ? ' · opened' : '' }}</div></div>
+                            </a>
+                        @empty
+                            <div class="small text-muted mb-2">Nothing waiting.</div>
+                        @endforelse
+                        <div class="small fw-bold text-muted mt-2 mb-1">Recently issued</div>
+                    @endif
                     @foreach($letters['recent'] as $l)
                         <a class="hd-row" target="_blank" href="{{ route('letters.pdf', $l) }}">
                             <span class="hd-av" style="width:30px;height:30px;border-radius:8px"><i class="bx bx-file"></i></span>

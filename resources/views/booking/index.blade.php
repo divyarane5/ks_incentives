@@ -782,6 +782,9 @@
     ];
     var rsPendingFilters = {};
 
+    // Links from the KeyBookings dashboard carry their filters in the address
+    // (?fy=2026&status=pending ...). They replace the saved filters once.
+    var rsDeepLink = false;
     (function () {
         var saved = {};
         try {
@@ -789,6 +792,30 @@
         } catch (e) {
             saved = {};
         }
+        var urlKeys = {
+            fy: 'financialYearFilter', status: 'bookingStatusFilter', payment: 'paymentStatusFilter',
+            project: 'projectFilter', developer: 'developerFilter', fos: 'fosFilter', tl: 'tlFilter',
+            srtl: 'srtlFilter', ch: 'chFilter', source: 'leadSourceFilter', from: 'bookingFrom', to: 'bookingTo'
+        };
+        try {
+            var params = new URLSearchParams(window.location.search);
+            var fromUrl = {};
+            Object.keys(urlKeys).forEach(function (k) {
+                if (params.has(k)) {
+                    rsDeepLink = true;
+                    var v = params.get(k);
+                    fromUrl[urlKeys[k]] = (k === 'fy' && v === 'all') ? '' : v;
+                }
+            });
+            if (rsDeepLink) {
+                saved = fromUrl;
+                if (!Object.prototype.hasOwnProperty.call(saved, 'financialYearFilter')) {
+                    saved.financialYearFilter = '';
+                }
+                localStorage.setItem(RS_BOOKING_FILTERS_KEY, JSON.stringify(saved));
+                window.history.replaceState(null, '', window.location.pathname);
+            }
+        } catch (e) {}
         rsBookingFilterIds.forEach(function (id) {
             var v = saved[id];
             if (v === undefined || v === null || v === '') {
@@ -994,6 +1021,13 @@
             // (a booking opened in a new tab comes back to the same page)
             stateSave: true,
             stateDuration: 0,
+            // Opened from a dashboard link: start on page 1 with no search
+            stateLoadParams: function (settings, data) {
+                if (rsDeepLink) {
+                    data.start = 0;
+                    if (data.search) data.search.search = '';
+                }
+            },
 
             // Wait until typing pauses before searching (one request, not one per key)
             searchDelay: 500,

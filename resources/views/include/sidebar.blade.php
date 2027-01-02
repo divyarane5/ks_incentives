@@ -41,7 +41,13 @@
         <li class="menu-header small text-uppercase"><span class="menu-header-text">KeyBookings</span></li>
         @if($krea)
             @can('booking-view')
-            <li class="menu-item {{ Request::segment(1) == 'booking' ? 'active' : '' }}">
+            <li class="menu-item {{ Request::is('booking/dashboard') ? 'active' : '' }}">
+                <a href="{{ route('booking.dashboard') }}" class="menu-link">
+                    <i class="menu-icon tf-icons bx bx-grid-alt"></i>
+                    <div>Bookings dashboard</div>
+                </a>
+            </li>
+            <li class="menu-item {{ Request::segment(1) == 'booking' && ! Request::is('booking/dashboard') ? 'active' : '' }}">
                 <a href="{{ route('booking.index') }}" class="menu-link">
                     <i class="menu-icon tf-icons bx bx-book"></i>
                     <div>Bookings</div>
