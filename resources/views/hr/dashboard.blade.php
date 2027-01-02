@@ -79,7 +79,7 @@
 </style>
 <div class="container-xxl flex-grow-1 container-p-y kp" style="max-width:1300px">
     <div class="hr-head">
-        <div><h4>KeyPeople</h4><div class="sub">HR at a glance · {{ $today->format('l, d M Y') }}</div></div>
+        <div><h4>KeyHR</h4><div class="sub">HR at a glance · {{ $today->format('l, d M Y') }}</div></div>
     </div>
 
     <div class="hd-actions">

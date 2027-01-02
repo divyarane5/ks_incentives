@@ -56,7 +56,7 @@
             </div>
         </form>
         <div class="rs-modules">
-            <span>KeyLeads</span><span>KeyBookings</span><span>KeyAccounts</span><span>KeyPeople</span><span>KeyEarn</span>
+            <span>KeyHR</span><span>KeyLeads</span><span>KeyBookings</span><span>KeyAccounts</span><span>KeyEarn</span>
         </div>
         </div>
     </div>

@@ -4,7 +4,7 @@
 @include('hr.partials.hr-styles')
 @php $inr = fn ($n) => \App\Support\PeopleFormat::inr($n, 0, false); @endphp
 <div class="container-xxl flex-grow-1 container-p-y kp" style="max-width:1500px">
-    <div class="kp-crumb"><a href="{{ route('users.index') }}">KeyPeople</a> <i class="bx bx-chevron-right"></i> <span>Salary register</span></div>
+    <div class="kp-crumb"><a href="{{ route('users.index') }}">KeyHR</a> <i class="bx bx-chevron-right"></i> <span>Salary register</span></div>
     <div class="hr-head">
         <div><h4>Salary register · {{ $date->format('F Y') }}</h4><div class="sub">Everyone with salary saved for this month. Amounts come from each person's monthly salary page.</div></div>
         <form method="GET" class="d-flex gap-2 flex-wrap">

@@ -10,10 +10,10 @@ namespace App\Support;
 class Modules
 {
     public const ALL = [
+        'keypeople' => ['name' => 'KeyHR', 'about' => 'Employees, salaries, roles and masters', 'icon' => 'bx-user'],
         'keyleads' => ['name' => 'KeyLeads', 'about' => 'Leads and sales follow-ups', 'icon' => 'bx-phone-call'],
         'keybookings' => ['name' => 'KeyBookings', 'about' => 'Bookings, projects, developers, mandate', 'icon' => 'bx-book'],
         'keyaccounts' => ['name' => 'KeyAccounts', 'about' => 'Brokerage billing and collections', 'icon' => 'bx-money'],
-        'keypeople' => ['name' => 'KeyPeople', 'about' => 'Employees, salaries, roles and masters', 'icon' => 'bx-user'],
         'keyearn' => ['name' => 'KeyEarn', 'about' => 'Incentives (own incentive for sales)', 'icon' => 'bx-rupee'],
     ];
 

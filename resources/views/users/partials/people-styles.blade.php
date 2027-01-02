@@ -1,4 +1,4 @@
-{{-- KeyPeople: shared look for the employee profile, edit and salary pages (phone first). --}}
+{{-- KeyHR: shared look for the employee profile, edit and salary pages (phone first). --}}
 <style>
 .kp { --kp-navy: var(--rs-navy, #011e48); --kp-gold: var(--rs-gold, #c3b246); --kp-line: var(--rs-line, #e6eaf2); --kp-muted: var(--rs-muted, #6b778c); --kp-text: var(--rs-text, #1f2a3d); max-width: 1180px; }
 .kp .kp-crumb { font-size: .85rem; color: var(--kp-muted); margin-bottom: .75rem; display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; }

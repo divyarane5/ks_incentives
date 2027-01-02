@@ -25,6 +25,153 @@
             $krea = $isSAorAdmin || auth()->user()->businessUnit?->code === 'KREA';
         @endphp
 
+        {{-- ================= KeyMe (everyone: own leave, payslips, letters) ================= --}}
+        @php
+            $teamLeavePending = \App\Models\LeaveRequest::where('approver_id', auth()->id())->where('status', 'pending')->count();
+            $isManager = $teamLeavePending > 0 || \App\Models\User::where('reporting_manager_id', auth()->id())->where('status', 'Active')->exists();
+        @endphp
+        <li class="menu-header small text-uppercase"><span class="menu-header-text">KeyMe</span></li>
+        <li class="menu-item {{ Request::is('me') ? 'active' : '' }}">
+            <a href="{{ route('me.dashboard') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-home-heart"></i><div>My dashboard</div></a>
+        </li>
+        <li class="menu-item {{ Request::is('me/leave*') ? 'active' : '' }}">
+            <a href="{{ route('leave.my') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-calendar-event"></i><div>My leave</div></a>
+        </li>
+        @if($isManager)
+        <li class="menu-item {{ Request::is('me/team-leave*') ? 'active' : '' }}">
+            <a href="{{ route('leave.team') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-calendar-check"></i><div>Team leave</div>
+                @if($teamLeavePending)<span class="badge rounded-pill bg-danger ms-auto">{{ $teamLeavePending }}</span>@endif
+            </a>
+        </li>
+        @endif
+        <li class="menu-item {{ Request::is('me/payslips*') ? 'active' : '' }}">
+            <a href="{{ route('payslip.mine') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-receipt"></i><div>My payslips</div></a>
+        </li>
+        <li class="menu-item {{ Request::is('me/letters*') ? 'active' : '' }}">
+            <a href="{{ route('letters.mine') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-envelope"></i><div>My letters</div></a>
+        </li>
+        <li class="menu-item {{ Request::is('account') ? 'active' : '' }}">
+            <a href="{{ route('account') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-id-card"></i><div>My details</div></a>
+        </li>
+        <li class="menu-item {{ Request::is('me/password') ? 'active' : '' }}">
+            <a href="{{ route('me.password') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-lock-alt"></i><div>Change password</div></a>
+        </li>
+
+        {{-- ================= KeyHR (module-keypeople) ================= --}}
+        @can('module-keypeople')
+        <li class="menu-header small text-uppercase"><span class="menu-header-text">KeyHR</span></li>
+        @if(\App\Services\LeaveService::canSeeHrDashboard(auth()->user()))
+        <li class="menu-item {{ Request::is('hr/dashboard') ? 'active' : '' }}">
+            <a href="{{ route('hr.dashboard') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-grid-alt"></i><div>HR dashboard</div></a>
+        </li>
+        @endif
+        @can('user-view')
+        <li class="menu-item {{ (Request::segment(1) == 'users') ? 'active': '' }}">
+            <a href="{{ route('users.index') }}" class="menu-link">
+                <i class="menu-icon tf-icons bx bx-user"></i>
+                <div>Employees</div>
+            </a>
+        </li>
+        @endcan
+
+        @can('candidate-view')
+        <li class="menu-item {{ Request::segment(1) == 'candidate' ? 'active' : '' }}">
+            <a href="{{ route('candidate.index') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-user-plus"></i><div>Candidates</div></a>
+        </li>
+        @endcan
+        @can('user-edit')
+        <li class="menu-item {{ Request::is('hr/leave*') ? 'active' : '' }}">
+            <a href="{{ route('leave.hr') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-calendar"></i><div>Leave</div>
+                @php $hrLeavePending = \App\Models\LeaveRequest::where('status', 'pending')->count(); @endphp
+                @if($hrLeavePending)<span class="badge rounded-pill bg-label-warning ms-auto">{{ $hrLeavePending }}</span>@endif
+            </a>
+        </li>
+        <li class="menu-item {{ Request::is('hr/letter*') ? 'active' : '' }}">
+            <a href="{{ route('letters.index') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-file"></i><div>Letters</div></a>
+        </li>
+        <li class="menu-item {{ Request::is('hr/checklists*') ? 'active' : '' }}">
+            <a href="{{ route('checklists.index') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-list-check"></i><div>Joining &amp; exit checklists</div></a>
+        </li>
+        <li class="menu-item {{ Request::is('hr/celebrations*') ? 'active' : '' }}">
+            <a href="{{ route('celebrations.index') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-cake"></i><div>Celebrations</div></a>
+        </li>
+        @endcan
+        @can('user-salary-view')
+        <li class="menu-item {{ Request::is('hr/salary-register*') ? 'active' : '' }}">
+            <a href="{{ route('payslip.register') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-spreadsheet"></i><div>Salary register</div></a>
+        </li>
+        @endcan
+
+        <!-- Masters -->
+        @canany(['role-view','location-view','department-view','designation-view','expense-view','vendor-view','business_unit-view','payment_method-view'])
+        <li class="menu-item {{ in_array(Request::segment(1), ['role','location','department','designation','expense','vendor','business_unit','payment_method']) ? 'active open': '' }}">
+            <a href="javascript:void(0);" class="menu-link menu-toggle">
+                <i class="menu-icon tf-icons bx bx-layout"></i>
+                <div>Masters</div>
+            </a>
+
+            @can('role-view')
+            <ul class="menu-sub">
+                <li class="menu-item {{ Request::segment(1) == 'role' ? 'active': '' }}">
+                    <a href="{{ route('role.index') }}" class="menu-link">
+                        <div>Role</div>
+                    </a>
+                </li>
+            </ul>
+            @endcan
+
+            @can('location-view')
+            <ul class="menu-sub">
+                <li class="menu-item {{ Request::segment(1) == 'location' ? 'active': '' }}">
+                    <a href="{{ route('location.index') }}" class="menu-link">
+                        <div>Location</div>
+                    </a>
+                </li>
+            </ul>
+            @endcan
+
+            @can('department-view')
+            <ul class="menu-sub">
+                <li class="menu-item {{ Request::segment(1) == 'department' ? 'active': '' }}">
+                    <a href="{{ route('department.index') }}" class="menu-link">
+                        <div>Department</div>
+                    </a>
+                </li>
+            </ul>
+            @endcan
+
+            @can('designation-view')
+            <ul class="menu-sub">
+                <li class="menu-item {{ Request::segment(1) == 'designation' ? 'active': '' }}">
+                    <a href="{{ route('designation.index') }}" class="menu-link">
+                        <div>Designation</div>
+                    </a>
+                </li>
+            </ul>
+            @endcan
+
+            @can('business_unit-view')
+            <ul class="menu-sub">
+                <li class="menu-item {{ Request::segment(1) == 'business_unit' ? 'active': '' }}">
+                    <a href="{{ route('business_unit.index') }}" class="menu-link">
+                        <div>Business Unit</div>
+                    </a>
+                </li>
+            </ul>
+            @endcan
+        </li>
+        @endcanany
+
+        @if($isSAorAdmin)
+        <li class="menu-item {{ Request::segment(1) == 'module-access' ? 'active' : '' }}">
+            <a href="{{ route('module-access.index') }}" class="menu-link">
+                <i class="menu-icon tf-icons bx bx-lock-open"></i>
+                <div>Module access</div>
+            </a>
+        </li>
+        @endif
+        @endcan
+
         {{-- ================= KeyLeads ================= --}}
         @if(auth()->user()?->usesCrm())
         <li class="menu-header small text-uppercase"><span class="menu-header-text">KeyLeads</span></li>
@@ -152,145 +299,6 @@
                             </a>
                         </li>
                     @endcan
-        @endcan
-
-        {{-- ================= KeyMe (everyone: own leave, payslips, letters) ================= --}}
-        @php
-            $teamLeavePending = \App\Models\LeaveRequest::where('approver_id', auth()->id())->where('status', 'pending')->count();
-            $isManager = $teamLeavePending > 0 || \App\Models\User::where('reporting_manager_id', auth()->id())->where('status', 'Active')->exists();
-        @endphp
-        <li class="menu-header small text-uppercase"><span class="menu-header-text">KeyMe</span></li>
-        <li class="menu-item {{ Request::is('me') ? 'active' : '' }}">
-            <a href="{{ route('me.dashboard') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-home-heart"></i><div>My dashboard</div></a>
-        </li>
-        <li class="menu-item {{ Request::is('me/leave*') ? 'active' : '' }}">
-            <a href="{{ route('leave.my') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-calendar-event"></i><div>My leave</div></a>
-        </li>
-        @if($isManager)
-        <li class="menu-item {{ Request::is('me/team-leave*') ? 'active' : '' }}">
-            <a href="{{ route('leave.team') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-calendar-check"></i><div>Team leave</div>
-                @if($teamLeavePending)<span class="badge rounded-pill bg-danger ms-auto">{{ $teamLeavePending }}</span>@endif
-            </a>
-        </li>
-        @endif
-        <li class="menu-item {{ Request::is('me/payslips*') ? 'active' : '' }}">
-            <a href="{{ route('payslip.mine') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-receipt"></i><div>My payslips</div></a>
-        </li>
-        <li class="menu-item {{ Request::is('me/letters*') ? 'active' : '' }}">
-            <a href="{{ route('letters.mine') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-envelope"></i><div>My letters</div></a>
-        </li>
-        <li class="menu-item {{ Request::is('account') ? 'active' : '' }}">
-            <a href="{{ route('account') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-id-card"></i><div>My details</div></a>
-        </li>
-        <li class="menu-item {{ Request::is('me/password') ? 'active' : '' }}">
-            <a href="{{ route('me.password') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-lock-alt"></i><div>Change password</div></a>
-        </li>
-
-        {{-- ================= KeyPeople ================= --}}
-        @can('module-keypeople')
-        <li class="menu-header small text-uppercase"><span class="menu-header-text">KeyPeople</span></li>
-        @if(\App\Services\LeaveService::canSeeHrDashboard(auth()->user()))
-        <li class="menu-item {{ Request::is('hr/dashboard') ? 'active' : '' }}">
-            <a href="{{ route('hr.dashboard') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-grid-alt"></i><div>HR dashboard</div></a>
-        </li>
-        @endif
-        @can('user-view')
-        <li class="menu-item {{ (Request::segment(1) == 'users') ? 'active': '' }}">
-            <a href="{{ route('users.index') }}" class="menu-link">
-                <i class="menu-icon tf-icons bx bx-user"></i>
-                <div>User</div>
-            </a>
-        </li>
-        @endcan
-
-        @can('user-edit')
-        <li class="menu-item {{ Request::is('hr/leave*') ? 'active' : '' }}">
-            <a href="{{ route('leave.hr') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-calendar"></i><div>Leave</div>
-                @php $hrLeavePending = \App\Models\LeaveRequest::where('status', 'pending')->count(); @endphp
-                @if($hrLeavePending)<span class="badge rounded-pill bg-label-warning ms-auto">{{ $hrLeavePending }}</span>@endif
-            </a>
-        </li>
-        <li class="menu-item {{ Request::is('hr/letter*') ? 'active' : '' }}">
-            <a href="{{ route('letters.index') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-file"></i><div>Letters</div></a>
-        </li>
-        <li class="menu-item {{ Request::is('hr/celebrations*') ? 'active' : '' }}">
-            <a href="{{ route('celebrations.index') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-cake"></i><div>Celebrations</div></a>
-        </li>
-        @endcan
-        @can('user-salary-view')
-        <li class="menu-item {{ Request::is('hr/salary-register*') ? 'active' : '' }}">
-            <a href="{{ route('payslip.register') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-spreadsheet"></i><div>Salary register</div></a>
-        </li>
-        @endcan
-
-        <!-- Masters -->
-        @canany(['role-view','location-view','department-view','designation-view','expense-view','vendor-view','business_unit-view','payment_method-view'])
-        <li class="menu-item {{ in_array(Request::segment(1), ['role','location','department','designation','expense','vendor','business_unit','payment_method']) ? 'active open': '' }}">
-            <a href="javascript:void(0);" class="menu-link menu-toggle">
-                <i class="menu-icon tf-icons bx bx-layout"></i>
-                <div>Masters</div>
-            </a>
-
-            @can('role-view')
-            <ul class="menu-sub">
-                <li class="menu-item {{ Request::segment(1) == 'role' ? 'active': '' }}">
-                    <a href="{{ route('role.index') }}" class="menu-link">
-                        <div>Role</div>
-                    </a>
-                </li>
-            </ul>
-            @endcan
-
-            @can('location-view')
-            <ul class="menu-sub">
-                <li class="menu-item {{ Request::segment(1) == 'location' ? 'active': '' }}">
-                    <a href="{{ route('location.index') }}" class="menu-link">
-                        <div>Location</div>
-                    </a>
-                </li>
-            </ul>
-            @endcan
-
-            @can('department-view')
-            <ul class="menu-sub">
-                <li class="menu-item {{ Request::segment(1) == 'department' ? 'active': '' }}">
-                    <a href="{{ route('department.index') }}" class="menu-link">
-                        <div>Department</div>
-                    </a>
-                </li>
-            </ul>
-            @endcan
-
-            @can('designation-view')
-            <ul class="menu-sub">
-                <li class="menu-item {{ Request::segment(1) == 'designation' ? 'active': '' }}">
-                    <a href="{{ route('designation.index') }}" class="menu-link">
-                        <div>Designation</div>
-                    </a>
-                </li>
-            </ul>
-            @endcan
-
-            @can('business_unit-view')
-            <ul class="menu-sub">
-                <li class="menu-item {{ Request::segment(1) == 'business_unit' ? 'active': '' }}">
-                    <a href="{{ route('business_unit.index') }}" class="menu-link">
-                        <div>Business Unit</div>
-                    </a>
-                </li>
-            </ul>
-            @endcan
-        </li>
-        @endcanany
-
-        @if($isSAorAdmin)
-        <li class="menu-item {{ Request::segment(1) == 'module-access' ? 'active' : '' }}">
-            <a href="{{ route('module-access.index') }}" class="menu-link">
-                <i class="menu-icon tf-icons bx bx-lock-open"></i>
-                <div>Module access</div>
-            </a>
-        </li>
-        @endif
         @endcan
 
         {{-- ================= KeyEarn ================= --}}

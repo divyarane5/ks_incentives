@@ -60,7 +60,7 @@
         </div>
     @endif
     <div class="kp-crumb">
-        <a href="{{ route('users.index') }}">KeyPeople</a> <i class="bx bx-chevron-right"></i>
+        <a href="{{ route('users.index') }}">KeyHR</a> <i class="bx bx-chevron-right"></i>
         <a href="{{ route('users.index') }}">Employees</a> <i class="bx bx-chevron-right"></i>
         <span>{{ $user->first_name ?: $user->name }}</span>
     </div>
@@ -152,6 +152,10 @@
         <li><button class="nav-link" data-bs-toggle="tab" data-bs-target="#documents" type="button"><i class="bx bx-file"></i>Documents</button></li>
         <li><button class="nav-link" data-bs-toggle="tab" data-bs-target="#history" type="button"><i class="bx bx-history"></i>History</button></li>
         <li><button class="nav-link" data-bs-toggle="tab" data-bs-target="#personal" type="button"><i class="bx bx-home-heart"></i>Personal</button></li>
+        @if($canEdit && ! empty($checklists))
+            <?php $openSteps = collect($checklists)->flatten()->whereNull('done_at')->count(); ?>
+            <li><button class="nav-link" data-bs-toggle="tab" data-bs-target="#checklists" type="button"><i class="bx bx-list-check"></i>Checklists @if($openSteps)<span class="badge rounded-pill bg-label-warning ms-1">{{ $openSteps }}</span>@endif</button></li>
+        @endif
     </ul>
 
     <div class="tab-content p-0" style="background:transparent;box-shadow:none">
@@ -609,6 +613,46 @@
                 </div>
             </div>
         </div>
+
+        @if($canEdit && ! empty($checklists))
+        <div class="tab-pane fade" id="checklists">
+            @foreach(\App\Models\ChecklistItem::KINDS as $kind => $kindName)
+                <?php $list = $checklists[$kind]; $done = $list->whereNotNull('done_at')->count(); ?>
+                <div class="kp-panel">
+                    <div class="kp-panel-h"><h2><i class="bx {{ $kind === 'exit' ? 'bx-log-out' : 'bx-log-in' }}"></i>{{ $kindName }}</h2>
+                        @if($list->count())<span class="kp-note ck-count-{{ $kind }}">{{ $done }} of {{ $list->count() }} done</span>@endif</div>
+                    <div class="kp-panel-b">
+                        @if($list->isEmpty())
+                            <form method="POST" action="{{ route('checklists.start', $user->id) }}">
+                                @csrf <input type="hidden" name="kind" value="{{ $kind }}">
+                                <button class="btn btn-sm btn-outline-primary"><i class="bx bx-play"></i> Start {{ strtolower($kindName) }} checklist</button>
+                            </form>
+                        @else
+                            <ul class="kp-list">
+                                @foreach($list as $t)
+                                    <li>
+                                        <input type="checkbox" class="form-check-input ck-box" style="width:1.3rem;height:1.3rem;flex:none" data-url="{{ route('checklists.toggle', $t->id) }}" {{ $t->done_at ? 'checked' : '' }}>
+                                        <div class="bd" style="flex:1;min-width:0">
+                                            <div class="t" style="{{ $t->done_at ? 'text-decoration:line-through;color:var(--kp-muted)' : '' }}">{{ $t->title }}</div>
+                                            <div class="m ck-meta">{{ $t->owner }}@if($t->done_at) · done by {{ $t->doneBy?->name }}, {{ $t->done_at->format('d M') }}@endif</div>
+                                        </div>
+                                        @if(! $t->item_id)
+                                            <form method="POST" action="{{ route('checklists.task.delete', $t->id) }}" onsubmit="return confirm('Remove this step?')">@csrf @method('DELETE')<button class="btn btn-link btn-sm text-danger p-0"><i class="bx bx-x"></i></button></form>
+                                        @endif
+                                    </li>
+                                @endforeach
+                            </ul>
+                            <form method="POST" action="{{ route('checklists.task.add', $user->id) }}" class="d-flex gap-2 mt-2">
+                                @csrf <input type="hidden" name="kind" value="{{ $kind }}">
+                                <input name="title" class="form-control form-control-sm" placeholder="Add a step just for {{ $user->first_name ?: 'them' }}" required maxlength="190">
+                                <button class="btn btn-sm btn-outline-primary">Add</button>
+                            </form>
+                        @endif
+                    </div>
+                </div>
+            @endforeach
+        </div>
+        @endif
     </div>
 </div>
 @endsection
@@ -621,6 +665,20 @@ function kpReveal(btn) {
     if (btn.textContent === 'Show') { span.dataset.masked = span.textContent; span.textContent = span.dataset.full; btn.textContent = 'Hide'; }
     else { span.textContent = span.dataset.masked; btn.textContent = 'Show'; }
 }
+document.addEventListener('change', function (e) {
+    if (!e.target.classList.contains('ck-box')) return;
+    var box = e.target, row = box.closest('li');
+    box.disabled = true;
+    fetch(box.dataset.url, { method: 'POST', headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Accept': 'application/json' } })
+        .then(function (r) { if (!r.ok) throw r; return r.json(); })
+        .then(function (d) {
+            box.checked = d.done;
+            var t = row.querySelector('.t'); t.style.textDecoration = d.done ? 'line-through' : ''; t.style.color = d.done ? 'var(--kp-muted)' : '';
+            var m = row.querySelector('.ck-meta'); m.textContent = m.textContent.split(' · ')[0] + (d.done ? ' · done by ' + d.by + ', ' + d.at : '');
+        })
+        .catch(function () { box.checked = !box.checked; alert('Could not save. Please try again.'); })
+        .finally(function () { box.disabled = false; });
+});
 document.addEventListener('DOMContentLoaded', function () {
     var key = 'kpProfileTab';
     document.querySelectorAll('#userTabs [data-bs-toggle="tab"]').forEach(function (el) {

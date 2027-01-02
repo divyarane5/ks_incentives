@@ -34,7 +34,7 @@
         ]));
     }
     if ($u->can('module-keypeople')) {
-        $groups['KeyPeople'] = array_values(array_filter([
+        $groups['KeyHR'] = array_values(array_filter([
             $u->can('user-view') ? ['Users', route('users.index'), false] : null,
             $isSAorAdmin ? ['Module access', route('module-access.index'), false] : null,
         ]));

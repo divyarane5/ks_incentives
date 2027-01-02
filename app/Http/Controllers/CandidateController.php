@@ -17,80 +17,38 @@ class CandidateController extends Controller
     {
         $this->middleware('permission:candidate-view', ['only' => ['index']]);
         $this->middleware('permission:candidate-create', ['only' => ['create', 'store']]);
-        $this->middleware('permission:candidate-edit', ['only' => ['edit', 'update', 'sendJoiningForm']]);
+        $this->middleware('permission:candidate-edit', ['only' => ['edit', 'update', 'sendJoiningForm', 'shareJoiningForm']]);
         $this->middleware('permission:candidate-approval', ['only' => ['changeStatus', 'destroy']]);
     }
 
+    /** Candidates in the joining pipeline: send the form, check it, approve, then make them an employee. */
     public function index(Request $request)
     {
-        if ($request->ajax()) {
-            $data = Candidate::select(['candidates.*', 'users.name as created_by'])->join('users', 'candidates.created_by', '=', 'users.id');
-            return DataTables::of($data)
-                ->addColumn('created_by', function ($row) {
-                    return $row->created_by;
-                })
-                ->addColumn('created_at', function ($row) {
-                    return date('Y-m-d H:i:s', strtotime($row->created_at));
-                })
-                ->addColumn('status', function ($row) {
-                    return config('constants.CANDIDATE_STATUS.'.$row->status);
-                })
-                ->addColumn('action', function ($row) {
-                    $actions = '';
-                    if ($row->status != "ready" && $row->status != "sent") {
-                        $actions .= '<a target="_blank" class="dropdown-item" href="'.route('joining_form.show', $row->id).'"
-                                        ><i class="bx bx-show me-1"></i> View</a>';
-                        $actions .= '<a target="_blank" class="dropdown-item" href="'.route('joining_form.edit', $row->id).'"
-                                        ><i class="bx bx-edit-alt me-1"></i> Edit Joining Form</a>';
-                    }
+        $status = array_key_exists((string) $request->get('status'), config('constants.CANDIDATE_STATUS')) ? $request->get('status') : null;
+        $all = Candidate::orderByDesc('created_at')->get();
+        $counts = $all->countBy('status');
+        $candidates = $status ? $all->where('status', $status)->values() : $all;
+        $forms = \App\Models\JoiningForm::whereIn('candidate_id', $candidates->pluck('id'))->pluck('id', 'candidate_id');
+        $employees = \Illuminate\Support\Facades\Schema::hasColumn('candidates', 'user_id')
+            ? \App\Models\User::whereIn('id', $candidates->pluck('user_id')->filter())->get(['id', 'name', 'employee_code'])->keyBy('id')
+            : collect();
 
-                    if ($row->status == "ready" || $row->status == "sent") {
-                        $actions .= '<a class="dropdown-item" href="'.route('candidate.send_form', $row->id).'"
-                                    ><i class="bx bx-send  me-1"></i> Send Joining Form</a>';
-                    }
+        return view('candidate.index', compact('candidates', 'counts', 'status', 'forms', 'employees'));
+    }
 
-                    if ($row->status == "submitted") {
-                        $actions .= '<a class="dropdown-item" href="'.route('candidate.change_status', [$row->id, 'approved']).'"
-                                    ><i class="bx bxs-user-check  me-1"></i>Mark as Approved</a>';
-                        $actions .= '<a class="dropdown-item" href="'.route('candidate.change_status', [$row->id, 'rejected']).'"
-                                    ><i class="bx bxs-user-x  me-1"></i>Mark as Rejected</a>';
-                    }
-
-                    if ($row->status == "approved") {
-                        $actions .= '<a class="dropdown-item" href="'.route('candidate.change_status', [$row->id, 'closed']).'"
-                                    ><i class="bx bxs-user-check  me-1"></i>Mark as Closed</a>';
-                    }
-
-                    if (auth()->user()->can('candidate-edit')) {
-                        $actions .= '<a class="dropdown-item" href="'.route('candidate.edit', $row->id).'"
-                                        ><i class="bx bx-edit-alt me-1"></i> Edit</a>';
-                    }
-
-                    if (auth()->user()->can('candidate-delete')) {
-                        $actions .= '<button type="button" class="dropdown-item" onclick="deleteCandidate('.$row->id.')"
-                                        ><i class="bx bx-trash me-1"></i> Delete</button>
-                                    <form id="'.$row->id.'" action="'.route('candidate.destroy', $row->id).'" method="POST" class="d-none">
-                                        '.csrf_field().'
-                                        '.method_field('delete').'
-                                    </form>';
-                    }
-
-                    if (!empty($actions)) {
-                        return '<div class="dropdown">
-                                        <button type="button" class="btn p-0 dropdown-toggle hide-arrow" data-bs-toggle="dropdown">
-                                        <i class="bx bx-dots-vertical-rounded"></i>
-                                        </button>
-                                        <div class="dropdown-menu">
-                                        '.$actions.'
-                                        </div>
-                                    </div>';
-                    }
-                    return '';
-                })
-                ->rawColumns(['action'])
-                ->make(true);
+    /** Send the joining-form link on WhatsApp (email is optional); marks the candidate as sent. */
+    public function shareJoiningForm($id)
+    {
+        $candidate = Candidate::findOrFail($id);
+        $link = JoiningFormController::linkFor($candidate);
+        if ($candidate->status === 'ready') {
+            $candidate->status = 'sent';
+            $candidate->save();
         }
-        return view('candidate.index');
+        $phone = \App\Support\PeopleFormat::intlPhone($candidate->phone);
+        $text = 'Hi '.$candidate->name.', welcome to '.($candidate->entity ?: config('app.name')).'! Please fill your joining form here (the link works for '.JoiningFormController::LINK_DAYS.' days): '.$link;
+
+        return redirect()->away('https://wa.me/'.($phone ?: '').'?text='.rawurlencode($text));
     }
 
     public function create()
@@ -107,8 +65,9 @@ class CandidateController extends Controller
         $candidate->designation = $request->input('designation');
         $candidate->joining_date = $request->input('joining_date');
         $candidate->entity = $request->input('entity');
+        $candidate->status = 'ready';
         $candidate->save();
-        return redirect()->route('candidate.index')->with('success', 'Candidate Added Successfully');
+        return redirect()->route('candidate.index')->with('success', 'Candidate added. Next: send them the joining form.');
     }
 
     public function edit($id)

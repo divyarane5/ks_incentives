@@ -5,9 +5,10 @@
 @include('users.partials.people-styles')
 @php
     $user = new \App\Models\User;
-    $v = fn ($field, $default = null) => old($field, $default);
-    $dateVal = function ($field) use ($user) {
-        $val = old($field, $user->$field);
+    $prefill = $prefill ?? [];
+    $v = fn ($field, $default = null) => old($field, $prefill[$field] ?? $default);
+    $dateVal = function ($field) use ($user, $prefill) {
+        $val = old($field, $prefill[$field] ?? $user->$field);
         return $val ? \Carbon\Carbon::parse($val)->format('Y-m-d') : '';
     };
     $err = fn ($field) => $errors->has($field) ? 'is-invalid' : '';
@@ -19,7 +20,7 @@
 
 <div class="container-xxl flex-grow-1 container-p-y kp kp-form">
     <div class="kp-crumb">
-        <a href="{{ route('users.index') }}">KeyPeople</a> <i class="bx bx-chevron-right"></i>
+        <a href="{{ route('users.index') }}">KeyHR</a> <i class="bx bx-chevron-right"></i>
         <span>Add employee</span>
     </div>
 
@@ -46,7 +47,11 @@
         @endforeach
     </nav>
 
+    @if(! empty($candidate))
+        <div class="alert alert-info">Filled in from {{ $candidate->name }}'s joining form. Check everything, add the job and pay details, then save.</div>
+    @endif
     <form action="{{ route('users.store') }}" method="POST" enctype="multipart/form-data" id="userForm" novalidate>
+        @if(! empty($candidate))<input type="hidden" name="candidate_id" value="{{ $candidate->id }}">@endif
         @csrf
 
         {{-- BASIC --}}
