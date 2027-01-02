@@ -120,7 +120,7 @@
             if ($key === 'keybookings' && $d) {
                 if (isset($d['bookings'])) {
                     $b = $d['bookings'];
-                    $open = route('booking.index');
+                    $open = route('booking.dashboard');
                     $groups[$b['scope'] . ' · FY ' . $fyLabel] = [
                         $tile('Approved bookings', number_format($b['approved']), route('booking.index')),
                         $tile('Booked this month', number_format($b['this_month']), route('booking.index')),
