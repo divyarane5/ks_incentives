@@ -52,18 +52,33 @@ class QuarterlyIncentiveService
      * Decided by the owner (2 Jan 2027): a level with nobody in it (e.g. no TL or no Sr. TL on the
      * booking) is not paid to anyone; the company keeps that share. Shown as a note on the ledger.
      *
-     * NOT CONFIRMED YET: which rules apply to Apr-Sep 2026. Currently the pool scheme, with a warning on Q1 and Q2.
+     * Confirmed by the owner (2 Jan 2027): these rules apply to every quarter of 2026-27 (Apr-Sep 2026
+     * and Jan-Mar 2027 too), until they say otherwise.
      */
-    public const POOL_RULES_UNCONFIRMED_QUARTERS = [1, 2];
+
+    /**
+     * Rules for one quarter that differ from the ones above. Empty for now. Example, to change only
+     * Q4 2026-27: '2026-27|4' => ['rates' => [[1000000, 12.0], [500000, 8.0], [0, 5.0]], 'shares' => [...]].
+     * Leave out 'rates' or 'shares' to keep the usual ones.
+     */
+    public const POOL_QUARTER_RULES = [];
+
+    /** @return array{rates: array, shares: array<string, float>} */
+    public static function poolRules(string $fy, int $quarter): array
+    {
+        $o = self::POOL_QUARTER_RULES[$fy.'|'.$quarter] ?? [];
+
+        return ['rates' => $o['rates'] ?? self::POOL_RATES, 'shares' => $o['shares'] ?? self::POOL_SHARES];
+    }
 
     public static function usesPoolScheme(string $fy): bool
     {
         return strcmp($fy, self::POOL_SCHEME_FROM_FY) >= 0;
     }
 
-    public static function poolRate(float $revenue): float
+    public static function poolRate(float $revenue, ?array $rates = null): float
     {
-        foreach (self::POOL_RATES as [$from, $rate]) {
+        foreach ($rates ?? self::POOL_RATES as [$from, $rate]) {
             if ($revenue >= $from) {
                 return $rate;
             }
@@ -253,9 +268,8 @@ class QuarterlyIncentiveService
     {
         [$start, $end] = self::quarterOnly($fy, $quarter);
         $warnings = [];
-        if (in_array($quarter, self::POOL_RULES_UNCONFIRMED_QUARTERS, true)) {
-            $warnings[] = 'The rules for Apr-Sep 2026 are not confirmed yet. This quarter is shown with the new Oct-Dec 2026 scheme for now.';
-        }
+        $rules = self::poolRules($fy, $quarter);
+        $shares = $rules['shares'];
 
         $collections = $this->collectionsSoFar($start, $end); // one row per booking
         $users = DB::table('users')->select('id', 'name', 'employee_code', 'status')->get()->keyBy('id');
@@ -272,13 +286,13 @@ class QuarterlyIncentiveService
 
         foreach ($collections->groupBy('fos_id') as $fosId => $items) {
             $revenue = round($items->sum('amount'), 2);
-            $rate = self::poolRate($revenue);
+            $rate = self::poolRate($revenue, $rules['rates']);
             $pool = $revenue * $rate / 100;
 
             $row = $this->baseRow($users[$fosId] ?? null, (int) $fosId, 'FOS', 0.0, $revenue);
             $row['incentive_base'] = round($pool, 2);
-            $row['slab_percent'] = self::POOL_SHARES['FOS'];
-            $row['ytd_incentive'] = round($pool * self::POOL_SHARES['FOS'] / 100, 2);
+            $row['slab_percent'] = $shares['FOS'];
+            $row['ytd_incentive'] = round($pool * $shares['FOS'] / 100, 2);
             $row['note'] = 'Rate '.rtrim(rtrim(number_format($rate, 2), '0'), '.').'% on the whole revenue';
             $row['details'] = ['scheme' => 'pool', 'rate_percent' => $rate, 'bookings' => $items->pluck('booking_id')->unique()->values()->all()];
             $rows->push($row);
@@ -289,7 +303,7 @@ class QuarterlyIncentiveService
                 foreach (self::MANAGER_COLUMNS as $role => $column) {
                     $managerId = $item->{$column};
                     if (! $managerId) {
-                        $unassigned[$role] += $bookingPool * self::POOL_SHARES[$role] / 100;
+                        $unassigned[$role] += $bookingPool * $shares[$role] / 100;
                         continue;
                     }
                     $m = &$managers[$role][$managerId];
@@ -306,8 +320,8 @@ class QuarterlyIncentiveService
             foreach ($byManager as $managerId => $m) {
                 $row = $this->baseRow($users[$managerId] ?? null, (int) $managerId, $role, 0.0, round($m['revenue'], 2));
                 $row['incentive_base'] = round($m['pool'], 2);
-                $row['slab_percent'] = self::POOL_SHARES[$role];
-                $row['ytd_incentive'] = round($m['pool'] * self::POOL_SHARES[$role] / 100, 2);
+                $row['slab_percent'] = $shares[$role];
+                $row['ytd_incentive'] = round($m['pool'] * $shares[$role] / 100, 2);
                 $row['details'] = ['scheme' => 'pool', 'team_members' => array_values($m['fos']), 'bookings' => array_values(array_unique($m['bookings']))];
                 $rows->push($row);
             }
