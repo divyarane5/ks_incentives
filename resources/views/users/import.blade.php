@@ -82,16 +82,143 @@
         </script>
     @endif
 
+    @isset($preview)
+        <?php
+            $pc = collect($preview['changes']);
+            $new = $pc->where('kind', 'new');
+            $upd = $pc->where('kind', 'updated');
+            $same = $pc->where('kind', 'unchanged');
+            $keyCount = $upd->filter(fn ($c) => collect($c['fields'])->contains(fn ($f) => $f[2]))->count();
+            $label = fn ($f) => [
+                'name' => 'Name', 'title' => 'Title', 'first_name' => 'First name', 'middle_name' => 'Middle name', 'last_name' => 'Last name',
+                'gender' => 'Gender', 'status' => 'Status', 'employment_status' => 'Probation / confirmed', 'official_contact' => 'Official phone',
+                'personal_contact' => 'Personal phone', 'email' => 'Login email', 'official_email' => 'Official email', 'personal_email' => 'Personal email',
+                'department_id' => 'Department', 'designation_id' => 'Designation', 'work_location_id' => 'Work location', 'business_unit_id' => 'Business unit',
+                'location_handled' => 'Location handled', 'joining_date' => 'Joining date', 'confirm_date' => 'Confirmation date', 'leaving_date' => 'Leaving date',
+                'probation_period_days' => 'Probation days', 'exit_status' => 'Exit status', 'reason_for_leaving' => 'Reason for leaving', 'fnf_status' => 'FnF',
+                'current_ctc' => 'Monthly gross', 'annual_ctc' => 'Annual CTC', 'monthly_basic' => 'Basic', 'monthly_hra' => 'HRA',
+                'special_allowance' => 'Special allowance', 'conveyance_allowance' => 'Conveyance', 'medical_reimbursement' => 'Medical',
+                'professional_tax' => 'Professional tax', 'pf_employer' => 'PF employer', 'pf_employee' => 'PF employee', 'net_deductions' => 'Deductions',
+                'net_salary' => 'Net salary', 'pf_status' => 'PF status', 'uan_number' => 'UAN', 'bank_name' => 'Bank', 'ifsc_code' => 'IFSC',
+                'bank_account_number' => 'Account no.', 'bank_account_name' => 'Account name', 'bank_branch_name' => 'Branch', 'dob' => 'Date of birth',
+                'age' => 'Age', 'birthday_month' => 'Birthday month', 'blood_group' => 'Blood group', 'pan_no' => 'PAN', 'aadhar_no' => 'Aadhaar',
+                'work_off' => 'Week off', 'role' => 'Role', 'reporting_manager' => 'Reporting manager',
+            ][$f] ?? ucfirst(str_replace('_', ' ', $f));
+        ?>
+        <style>
+            .ip-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+            @media (max-width: 575px) { .ip-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+            .ip-tiles .kp-fact .v { font-size: 1.3rem; }
+            .ip-person { border-top: 1px solid var(--kp-line); }
+            .ip-person summary { list-style: none; cursor: pointer; padding: 10px 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+            .ip-person summary::-webkit-details-marker { display: none; }
+            .ip-person summary .c { font-weight: 700; color: var(--kp-navy); min-width: 64px; }
+            .ip-person summary .n { flex: 1; min-width: 140px; }
+            .ip-person summary .m { font-size: .78rem; color: var(--kp-muted); }
+            .ip-key { background: #fff1d6; color: #8a4b00; border-radius: 6px; padding: 1px 6px; font-size: .72rem; font-weight: 700; }
+            .ip-diff { width: 100%; font-size: .85rem; margin: 0 14px 10px; width: calc(100% - 28px); }
+            .ip-diff td { padding: 4px 6px; border-top: 1px solid #f0f2f7; vertical-align: top; word-break: break-word; }
+            .ip-diff td:first-child { color: var(--kp-muted); width: 28%; }
+            .ip-diff .old { color: #9a3412; text-decoration: line-through; text-decoration-color: #f0a58a; }
+            .ip-diff .new { color: #14532d; font-weight: 600; }
+            .ip-diff tr.key td:first-child { color: #8a4b00; font-weight: 700; }
+            .ip-sticky { position: sticky; bottom: 0; background: #fff; border-top: 1px solid var(--kp-line); padding: 12px 14px; border-radius: 0 0 12px 12px; }
+        </style>
+
+        <div class="kp-note warn"><i class="bx bx-info-circle"></i><div><b>Nothing is saved yet.</b> This is a check of <b>{{ $preview['file'] }}</b> against RealtySuite ({{ $preview['seconds'] }}s). Look through it, then press <b>Save these changes</b> at the bottom. Take a database backup first.</div></div>
+
+        <div class="ip-tiles">
+            <div class="kp-fact"><div class="l">New people</div><div class="v">{{ $new->count() }}</div></div>
+            <div class="kp-fact"><div class="l">Updated</div><div class="v">{{ $upd->count() }}</div><div class="s">{{ $keyCount }} with key changes</div></div>
+            <div class="kp-fact"><div class="l">No change</div><div class="v">{{ $same->count() }}</div></div>
+            <div class="kp-fact"><div class="l">To check</div><div class="v">{{ count($preview['errors']) }}</div><div class="s">not saved as asked</div></div>
+        </div>
+
+        @if($preview['errors'])
+            <div class="kp-note warn"><i class="bx bx-error"></i>
+                <div><b>{{ count($preview['errors']) }} {{ \Illuminate\Support\Str::plural('thing', count($preview['errors'])) }} to check</b> (these rows or fields are skipped, the rest still saves)
+                <ul>@foreach($preview['errors'] as $error)<li>{{ $error }}</li>@endforeach</ul></div>
+            </div>
+        @endif
+
+        @if($new->count())
+            <section class="kp-panel">
+                <div class="kp-panel-h"><h2><i class="bx bx-user-plus"></i>New people · {{ $new->count() }}</h2></div>
+                <div style="overflow-x:auto">
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr><th>Code</th><th>Name</th><th>Status</th><th>Designation</th><th>Joined</th><th>Manager</th></tr></thead>
+                    <tbody>
+                    @foreach($new as $c)
+                        <tr><td>{{ $c['code'] }}</td><td>{{ $c['name'] }}@foreach($c['notes'] as $n)<div class="kp-note" style="font-size:.75rem;color:var(--kp-muted)">{{ $n }}</div>@endforeach</td>
+                            <td>{{ $c['status'] ?: '—' }}</td><td>{{ $c['designation'] ?: '—' }}</td>
+                            <td style="white-space:nowrap">{{ $c['joining'] ? \Carbon\Carbon::parse($c['joining'])->format('j M Y') : '—' }}</td><td>{{ $c['manager'] ?? '—' }}</td></tr>
+                    @endforeach
+                    </tbody>
+                </table>
+                </div>
+            </section>
+        @endif
+
+        @if($upd->count())
+            <section class="kp-panel">
+                <div class="kp-panel-h"><h2><i class="bx bx-edit"></i>Changes for people already here · {{ $upd->count() }}</h2>
+                    <button type="button" class="btn btn-sm btn-kp-ghost" id="ipOpenAll">Open all</button></div>
+                <div style="padding:8px 14px;font-size:.82rem;color:var(--kp-muted)">Only filled cells that differ are listed. What people edit themselves (phone, personal email, addresses, emergency contact, DOB, blood group...) is only filled in where it is blank. <span class="ip-key">KEY</span> = joining/leaving date, status, manager or salary: these feed team costing and incentives.</div>
+                @foreach($upd as $c)
+                    <?php $hasKey = collect($c['fields'])->contains(fn ($f) => $f[2]); ?>
+                    <details class="ip-person">
+                        <summary><span class="c">{{ $c['code'] }}</span><span class="n">{{ $c['name'] }}</span>
+                            @if($hasKey)<span class="ip-key">KEY</span>@endif
+                            <span class="m">{{ count($c['fields']) }} {{ \Illuminate\Support\Str::plural('change', count($c['fields'])) }}</span></summary>
+                        <table class="ip-diff">
+                            @foreach($c['fields'] as $f => [$old, $newV, $key])
+                                <tr class="{{ $key ? 'key' : '' }}"><td>{{ $label($f) }}</td><td><span class="old">{{ $old }}</span> → <span class="new">{{ $newV }}</span></td></tr>
+                            @endforeach
+                            @foreach($c['notes'] as $n)<tr><td></td><td style="color:var(--kp-muted)">{{ $n }}</td></tr>@endforeach
+                        </table>
+                    </details>
+                @endforeach
+            </section>
+        @endif
+
+        <section class="kp-panel" style="border-color:var(--kp-gold)">
+            <div class="kp-panel-b">
+                <form action="{{ route('user.import') }}" method="POST">
+                    @csrf
+                    <input type="hidden" name="step" value="confirm">
+                    <input type="hidden" name="token" value="{{ $preview['token'] }}">
+                    <label class="d-flex gap-2 align-items-start mb-2" style="font-size:.9rem">
+                        <input type="checkbox" name="apply_key_fields" value="1" class="form-check-input mt-1" checked>
+                        <span><b>Also apply the KEY changes</b> (joining and leaving dates, status, reporting manager, CTC and salary split). Untick to keep RealtySuite's current values for these and change only the rest.</span>
+                    </label>
+                    <div style="font-size:.8rem;color:var(--kp-muted);margin-bottom:10px">A manager change is saved from today. If someone moved earlier, set the real date on KeyHR &gt; Manager history afterwards. A CTC change adds a salary history line from the month in the sheet's CTC column heading. The salary register is not touched. New people start on Welcome@123. The old values of everyone changed are kept on the server.</div>
+                    <div class="d-flex gap-2 flex-wrap">
+                        <button class="btn btn-primary"><i class="bx bx-check"></i> Save these changes</button>
+                        <a href="{{ route('user.import.form') }}" class="btn btn-outline-secondary">Cancel</a>
+                    </div>
+                </form>
+            </div>
+        </section>
+        <script>
+            document.getElementById('ipOpenAll') && document.getElementById('ipOpenAll').addEventListener('click', function () {
+                var open = this.textContent === 'Open all';
+                document.querySelectorAll('.ip-person').forEach(function (d) { d.open = open; });
+                this.textContent = open ? 'Close all' : 'Open all';
+            });
+        </script>
+    @endisset
+
     <section class="kp-panel">
         <div class="kp-panel-h"><h2><i class="bx bx-upload"></i>Upload employees Excel</h2></div>
         <div class="kp-panel-b">
             <form action="{{ route('user.import') }}" method="POST" enctype="multipart/form-data">
                 @csrf
                 <div class="mb-3">
+                    <input type="hidden" name="step" value="check">
                     <input type="file" name="file" class="form-control" required accept=".xlsx,.xls">
-                    <div style="font-size:.82rem;color:var(--kp-muted);margin-top:4px">Rows are matched by employee code: existing people are updated (their password is not touched), new codes are added with the starting password Welcome@123 (changed at first sign-in).</div>
+                    <div style="font-size:.82rem;color:var(--kp-muted);margin-top:4px">You can upload HR's master sheet as it is (File &gt; Download &gt; Microsoft Excel). Rows are matched by employee code. You'll see what changes before anything is saved. New people start on Welcome@123 (changed at first sign-in); people already here keep their password.</div>
                 </div>
-                <button class="btn btn-primary"><i class="bx bx-upload"></i> Upload &amp; import</button>
+                <button class="btn btn-primary"><i class="bx bx-search-alt"></i> Check file</button>
             </form>
         </div>
     </section>
