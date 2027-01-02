@@ -15,6 +15,7 @@ class UserRepository implements UserRepositoryInterface
             ->select([
                 'users.id',
                 'users.employee_code',
+                'users.joining_date',
                 'users.name',
                 'users.first_name',
                 'users.last_name',
