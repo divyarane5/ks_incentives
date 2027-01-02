@@ -146,7 +146,7 @@
                 </thead>
                 <tbody>
                     @forelse ($rows as $r)
-                        <tr class="{{ $r['status'] === 'Exited' ? 'row-left' : '' }}">
+                        <tr class="{{ \App\Services\QuarterlyIncentiveService::hasLeft($r) ? 'row-left' : '' }}">
                             <td>
                                 {{ $r['name'] }}
                                 <div class="text-muted small">{{ $r['employee_code'] }}</div>
@@ -184,7 +184,7 @@
                 </thead>
                 <tbody>
                     @forelse ($rows as $r)
-                        <tr class="{{ $r['status'] === 'Exited' ? 'row-left' : '' }}">
+                        <tr class="{{ \App\Services\QuarterlyIncentiveService::hasLeft($r) ? 'row-left' : '' }}">
                             <td>
                                 {{ $r['name'] }}
                                 <div class="text-muted small">{{ $r['employee_code'] }}</div>

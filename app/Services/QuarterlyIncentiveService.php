@@ -119,6 +119,26 @@ class QuarterlyIncentiveService
         return [$start, $end];
     }
 
+    /**
+     * Leavers get nothing (user rule). Only Active people are paid: Exited, Inactive or any other status
+     * counts as left, and so does a leaving date on or before today even if the status still says Active.
+     * Frozen quarters are read from incentive_payouts as saved, so this never changes them.
+     */
+    public static function hasLeft(array $row): bool
+    {
+        if (strcasecmp(trim((string) ($row['status'] ?? '')), 'Active') !== 0) {
+            return true;
+        }
+        return ! empty($row['leaving_date']) && \Carbon\Carbon::parse($row['leaving_date'])->startOfDay()->lte(now()->startOfDay());
+    }
+
+    private static function leftNote(array $row): string
+    {
+        $status = trim((string) ($row['status'] ?? ''));
+        $when = ! empty($row['leaving_date']) ? ' on '.\Carbon\Carbon::parse($row['leaving_date'])->format('j M Y') : '';
+        return 'Has left'.$when.($status && strcasecmp($status, 'Active') !== 0 ? " ({$status})" : '').', not paid';
+    }
+
     public function isFrozen(string $fy, int $quarter): bool
     {
         return IncentivePayout::where('financial_year', $fy)->where('quarter', $quarter)->whereNotNull('frozen_at')->exists();
@@ -146,7 +166,7 @@ class QuarterlyIncentiveService
         $salaries = $this->salariesSoFar($fy, $quarter);
         $teamSalaries = $this->teamSalariesSoFar($fy, $quarter);
         $collections = $this->collectionsSoFar($start, $end); // one row per booking
-        $users = DB::table('users')->select('id', 'name', 'employee_code', 'status')->get()->keyBy('id');
+        $users = DB::table('users')->select('id', 'name', 'employee_code', 'status', 'leaving_date')->get()->keyBy('id');
         $frozenBefore = IncentivePayout::where('financial_year', $fy)->where('quarter', '<', $quarter)
             ->whereNotNull('frozen_at')
             ->selectRaw('user_id, role, SUM(payable) as total')->groupBy('user_id', 'role')->get()
@@ -243,9 +263,9 @@ class QuarterlyIncentiveService
         // ---------- Leavers, earlier quarters, payable ----------
         $rows = $rows->map(function ($row) use ($frozenBefore) {
             $row['previously_frozen'] = $frozenBefore[$row['user_id'].'|'.$row['role']] ?? 0.0;
-            if ($row['status'] === 'Exited') {
+            if (self::hasLeft($row)) {
                 $row['payable'] = 0.0;
-                $row['note'] = trim(($row['note'] ? $row['note'].'. ' : '').'Has left, not paid');
+                $row['note'] = trim(($row['note'] ? $row['note'].'. ' : '').self::leftNote($row));
             } else {
                 $row['payable'] = round(max(0, $row['ytd_incentive'] - $row['previously_frozen']), 2);
             }
@@ -272,7 +292,7 @@ class QuarterlyIncentiveService
         $shares = $rules['shares'];
 
         $collections = $this->collectionsSoFar($start, $end); // one row per booking
-        $users = DB::table('users')->select('id', 'name', 'employee_code', 'status')->get()->keyBy('id');
+        $users = DB::table('users')->select('id', 'name', 'employee_code', 'status', 'leaving_date')->get()->keyBy('id');
 
         $undated = DB::table('booking_brokerage_payments')->whereNull('deleted_at')
             ->where('bank_received_amount', '>', 0)->whereNull('bank_received_date')->count();
@@ -339,9 +359,9 @@ class QuarterlyIncentiveService
 
         // Leavers get nothing. Each quarter stands alone, so nothing earlier is taken off.
         $rows = $rows->map(function ($row) {
-            if ($row['status'] === 'Exited') {
+            if (self::hasLeft($row)) {
                 $row['payable'] = 0.0;
-                $row['note'] = trim(($row['note'] ? $row['note'].'. ' : '').'Has left, not paid');
+                $row['note'] = trim(($row['note'] ? $row['note'].'. ' : '').self::leftNote($row));
             } else {
                 $row['payable'] = $row['ytd_incentive'];
             }
@@ -410,6 +430,7 @@ class QuarterlyIncentiveService
             'name' => $user->name ?? ('User #'.$userId),
             'employee_code' => $user->employee_code ?? '',
             'status' => $user->status ?? '',
+            'leaving_date' => $user->leaving_date ?? null,
             'role' => $role,
             'ytd_salary' => round($salary, 2),
             'ytd_collection' => round($collection, 2),
