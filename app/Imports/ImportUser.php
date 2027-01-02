@@ -18,6 +18,8 @@ class ImportUser implements ToCollection
     private $errors = [];
     private $userMap = [];
     private $managerMap = [];
+    /** New people added by this upload and their one-off starting passwords (shown to HR once). */
+    private $newLogins = [];
 
     public function collection(Collection $rows): void
     {
@@ -148,13 +150,35 @@ class ImportUser implements ToCollection
                         'offer_letter_acknowledged' => 1,
                         'joining_letter_sent' => $this->yesNo($row['joining_letter_sent'] ?? null),
                         'joining_letter_acknowledged' => $this->yesNo($row['joining_letter_acknowledged'] ?? null),
-                        'password' => Hash::make('Welcome@123'),
                     ]
                 );
 
+                // New people get a one-off starting password; people already here keep theirs.
+                if ($user->wasRecentlyCreated || ! $user->password) {
+                    $temp = \App\Support\AccountAccess::temporaryPassword();
+                    $user->password = Hash::make($temp);
+                    if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'must_change_password')) {
+                        $user->must_change_password = true;
+                    }
+                    $user->save();
+                    $this->newLogins[] = [
+                        'code' => $user->employee_code, 'name' => $user->name ?: trim($user->first_name.' '.$user->last_name),
+                        'login' => $user->employee_code ?: $user->email, 'password' => $temp,
+                        'phone' => \App\Support\PeopleFormat::intlPhone($user->personal_contact ?: $user->official_contact),
+                    ];
+                }
+
                 // ✅ Role
                 if (!empty($row['role'])) {
-                    $role = Role::firstOrCreate(['name' => trim($row['role'])]);
+                    $roleName = trim($row['role']);
+                    if (in_array(strtolower($roleName), array_map('strtolower', [config('roles.SUPER_ADMIN'), config('roles.ADMIN')]), true)
+                        && ! (isSuperAdmin() || isAdmin())) {
+                        $this->errors[] = "Row ".($index + 2).": only an Admin can give the {$roleName} role; role not changed.";
+                        $roleName = null;
+                    }
+                }
+                if (!empty($row['role']) && $roleName) {
+                    $role = Role::where('name', $roleName)->where('guard_name', 'web')->first() ?? Role::create(['name' => $roleName, 'guard_name' => 'web']);
                     $user->syncRoles([$role]);
                     $user->role_id = $role->id;
                     $user->save();
@@ -265,6 +289,7 @@ class ImportUser implements ToCollection
 
     public function getSuccessCount() { return $this->successCount; }
     public function getErrors() { return $this->errors; }
+    public function getNewLogins() { return $this->newLogins; }
 
     private function normalizeName($name)
     {

@@ -61,7 +61,7 @@
 </style>
 
 <div class="container-xxl flex-grow-1 container-p-y kp" style="max-width:1400px">
-    <div class="kp-crumb"><a href="{{ route('users.index') }}">KeyPeople</a> <i class="bx bx-chevron-right"></i> <span>Employees</span></div>
+    <div class="kp-crumb"><a href="{{ route('users.index') }}">KeyHR</a> <i class="bx bx-chevron-right"></i> <span>Employees</span></div>
 
     <div class="ul-top">
         <h4>Employees</h4>

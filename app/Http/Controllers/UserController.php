@@ -193,7 +193,56 @@ class UserController extends Controller
             $same = $parsed->where('p', $prefix);
             $suggestedCode = $prefix.str_pad((string) ($same->max(fn ($x) => (int) $x['d']) + 1), $same->max(fn ($x) => strlen($x['d'])), '0', STR_PAD_LEFT);
         }
-        return view('users.create', compact('locations', 'departments', 'designations', 'reportingUsers', 'roles', 'businessUnits', 'suggestedCode'));
+        // "Make employee" from an approved candidate: fill the form from their joining form.
+        [$prefill, $candidate] = $this->prefillFromCandidate(request('candidate'), $designations);
+        if ($suggestedCode && empty($prefill['employee_code'])) {
+            $prefill['employee_code'] = $suggestedCode;
+        }
+
+        return view('users.create', compact('locations', 'departments', 'designations', 'reportingUsers', 'roles', 'businessUnits', 'suggestedCode', 'prefill', 'candidate'));
+    }
+
+    /** Joining-form answers mapped to the employee form. */
+    private function prefillFromCandidate($candidateId, $designations): array
+    {
+        if (! $candidateId) {
+            return [[], null];
+        }
+        $candidate = \App\Models\Candidate::find((int) $candidateId);
+        if (! $candidate) {
+            return [[], null];
+        }
+        $f = \App\Models\JoiningForm::where('candidate_id', $candidate->id)->latest()->first();
+        $designation = $designations->first(fn ($d) => strcasecmp(trim($d->name), trim((string) ($f->designation ?? $candidate->designation))) === 0);
+        $gender = $f?->gender ? ucfirst(strtolower($f->gender)) : null;
+
+        $prefill = array_filter([
+            'first_name' => $f->first_name ?? $candidate->name,
+            'middle_name' => $f->middle_name ?? null,
+            'last_name' => $f->last_name ?? null,
+            'gender' => in_array($gender, ['Male', 'Female'], true) ? $gender : null,
+            'dob' => $f->dob ?? null,
+            'entity' => $candidate->entity,
+            'personal_contact' => $f->mobile ?? $candidate->phone,
+            'personal_email' => $f->email ?? $candidate->email,
+            'designation_id' => $designation?->id,
+            'joining_date' => $f->joining_date ?? $candidate->joining_date,
+            'pan_no' => $f ? strtoupper((string) $f->pan_number) : null,
+            'aadhar_no' => $f->aadhar_number ?? null,
+            'bank_name' => $f->bank_name ?? null,
+            'bank_branch_name' => $f->branch_name ?? null,
+            'bank_account_number' => $f->account_number ?? null,
+            'ifsc_code' => $f ? strtoupper((string) $f->ifsc) : null,
+            'blood_group' => $f->blood_group ?? null,
+            'marital_status' => $f->marital_status ?? null,
+            'communication_address' => $f->present_address ?? null,
+            'permanent_address' => $f->permanent_address ?? null,
+            'emergency_contact_name' => $f->emergency_contact_name ?? null,
+            'emergency_contact_relationship' => $f->emergency_contact_relation ?? null,
+            'emergency_contact_number' => $f->emergency_contact_number ?? null,
+        ], fn ($v) => $v !== null && $v !== '');
+
+        return [$prefill, $candidate];
     }
 
    public function store(Request $request)
@@ -391,6 +440,26 @@ class UserController extends Controller
                     'approved_by' => auth()->id(),
                     'is_rehirable' => 1,
                 ]);
+            }
+
+            // Onboarding checklist for the new joiner.
+            \App\Services\ChecklistService::start($user, 'onboarding', auth()->id());
+
+            // Made from a candidate: link them, mark the candidate closed (hired), reuse their joining-form photo.
+            if ($request->filled('candidate_id') && ($candidate = \App\Models\Candidate::find((int) $request->candidate_id))) {
+                $form = \App\Models\JoiningForm::where('candidate_id', $candidate->id)->latest()->first();
+                if (! $user->photo && $form?->photo && is_file(storage_path('app/'.$form->photo))) {
+                    $ext = pathinfo($form->photo, PATHINFO_EXTENSION) ?: 'jpg';
+                    $to = 'user_photos/'.Str::random(40).'.'.$ext;
+                    Storage::disk('public')->put($to, file_get_contents(storage_path('app/'.$form->photo)));
+                    $user->photo = $to;
+                    $user->save();
+                }
+                if (\Schema::hasColumn('candidates', 'user_id')) {
+                    $candidate->user_id = $user->id;
+                }
+                $candidate->status = 'closed';
+                $candidate->save();
             }
 
             return $user;
@@ -611,6 +680,11 @@ class UserController extends Controller
                 ]);
             }
 
+            // A leaving date (or Exited) starts the exit checklist.
+            if (($user->wasChanged('leaving_date') && $user->leaving_date) || ($user->wasChanged('status') && $user->status === 'Exited')) {
+                \App\Services\ChecklistService::start($user, 'exit', auth()->id());
+            }
+
             /* =========================
             | ROLE SYNC
             ========================= */
@@ -787,7 +861,9 @@ class UserController extends Controller
             'currentReportingManagerHistory.manager.designation',
         ])->findOrFail($id);
 
-        return view('users.view', compact('user'));
+        $checklists = $me->can('user-edit') ? \App\Services\ChecklistService::forUser($user) : [];
+
+        return view('users.view', compact('user', 'checklists'));
     }
 
 
@@ -1085,19 +1161,13 @@ class UserController extends Controller
 
             $errors = $import->getErrors();
             $successCount = $import->getSuccessCount();
+            $newLogins = $import->getNewLogins();
+            $message = "{$successCount} employees processed".($newLogins ? ', '.count($newLogins).' of them new' : '').'.';
 
-            if (!empty($errors)) {
-                return redirect()->back()->with([
-                    'warning' => 'Import completed with some errors',
-                    'import_errors' => $errors,
-                    'success_count' => $successCount
-                ]);
-            }
-
-            return redirect()->back()->with(
-                'success',
-                "Import successful. {$successCount} users processed."
-            );
+            return redirect()->back()
+                ->with('import_done', $message)
+                ->with('import_errors', $errors)
+                ->with('new_logins', $newLogins);
 
         } catch (\Throwable $e) {
 

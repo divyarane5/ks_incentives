@@ -39,7 +39,7 @@
 
 <div class="container-xxl flex-grow-1 container-p-y">
     <div class="row">
-        <h4 class="fw-bold py-3 mb-2 col-md-6"><span class="text-muted fw-light">KeyPeople /</span> Org chart</h4>
+        <h4 class="fw-bold py-3 mb-2 col-md-6"><span class="text-muted fw-light">KeyHR /</span> Org chart</h4>
     </div>
 
     <div class="card mb-3">

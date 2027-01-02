@@ -9,7 +9,7 @@
     .hr-sig-thumb img.st { position: absolute; right: 3px; top: 3px; max-width: 34px; max-height: 38px; opacity: .85; }
 </style>
 <div class="container-xxl flex-grow-1 container-p-y kp" style="max-width:1300px">
-    <div class="kp-crumb"><a href="{{ route('users.index') }}">KeyPeople</a> <i class="bx bx-chevron-right"></i> <span>Letters</span></div>
+    <div class="kp-crumb"><a href="{{ route('users.index') }}">KeyHR</a> <i class="bx bx-chevron-right"></i> <span>Letters</span></div>
     <div class="hr-head">
         <div><h4>Letters</h4><div class="sub">Offer, appointment, confirmation, increment, relieving and experience letters.</div></div>
         <a href="{{ route('letters.create', request()->only('user_id')) }}" class="btn btn-primary"><i class="bx bx-file-blank"></i> Issue a letter</a>

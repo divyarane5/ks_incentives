@@ -2,7 +2,7 @@
 
 @section('content')
 <div class="container-xxl container-p-y">
-    <h4 class="fw-bold mb-1"><span class="text-muted fw-light">KeyPeople /</span> Module access</h4>
+    <h4 class="fw-bold mb-1"><span class="text-muted fw-light">KeyHR /</span> Module access</h4>
     <p class="text-muted mb-4">
         Tick which RealtySuite modules each role can open. Inside a module, the usual permissions on
         <a href="{{ route('role.index') }}">Roles</a> (view, edit, approve ...) still decide what they can do.

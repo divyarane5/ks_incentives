@@ -58,7 +58,7 @@
 
 <div class="container-xxl flex-grow-1 container-p-y kp">
     <div class="kp-crumb">
-        <a href="{{ route('users.index') }}">KeyPeople</a> <i class="bx bx-chevron-right"></i>
+        <a href="{{ route('users.index') }}">KeyHR</a> <i class="bx bx-chevron-right"></i>
         <a href="{{ route('users.show', $user->id) }}">{{ $user->first_name ?: $user->name }}</a> <i class="bx bx-chevron-right"></i>
         <span>Salary</span>
     </div>

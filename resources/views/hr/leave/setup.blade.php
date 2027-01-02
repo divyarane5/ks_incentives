@@ -4,7 +4,7 @@
 @include('hr.partials.hr-styles')
 @php $d = fn ($n) => rtrim(rtrim(number_format((float) $n, 1), '0'), '.'); @endphp
 <div class="container-xxl flex-grow-1 container-p-y kp" style="max-width:1200px">
-    <div class="kp-crumb"><a href="{{ route('users.index') }}">KeyPeople</a> <i class="bx bx-chevron-right"></i> <a href="{{ route('leave.hr') }}">Leave</a> <i class="bx bx-chevron-right"></i> <span>Setup</span></div>
+    <div class="kp-crumb"><a href="{{ route('users.index') }}">KeyHR</a> <i class="bx bx-chevron-right"></i> <a href="{{ route('leave.hr') }}">Leave</a> <i class="bx bx-chevron-right"></i> <span>Setup</span></div>
     <div class="hr-head"><div><h4>Leave types &amp; holidays</h4><div class="sub">Days per type are for a full year (April to March); people who join mid-year get a share.</div></div></div>
 
     @if($errors->any())

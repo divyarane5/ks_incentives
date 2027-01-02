@@ -642,6 +642,11 @@ Route::group(['middleware' => 'auth'], function () {
         'sendJoiningForm'
     ])->name('candidate.send_form');
 
+    Route::get('candidate/{id}/share-joining-form', [
+        App\Http\Controllers\CandidateController::class,
+        'shareJoiningForm'
+    ])->name('candidate.share_form');
+
     Route::get('candidate.change_status/{id}/{status}', [
         App\Http\Controllers\CandidateController::class,
         'changeStatus'

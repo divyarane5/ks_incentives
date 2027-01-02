@@ -4,7 +4,7 @@
 @include('hr.partials.hr-styles')
 @php $d = fn ($n) => rtrim(rtrim(number_format((float) $n, 1), '0'), '.'); @endphp
 <div class="container-xxl flex-grow-1 container-p-y kp" style="max-width:1300px">
-    <div class="kp-crumb"><a href="{{ route('users.index') }}">KeyPeople</a> <i class="bx bx-chevron-right"></i> <span>Leave</span></div>
+    <div class="kp-crumb"><a href="{{ route('users.index') }}">KeyHR</a> <i class="bx bx-chevron-right"></i> <span>Leave</span></div>
     <div class="hr-head">
         <div><h4>Leave</h4><div class="sub">FY {{ $fy }} · everyone's requests and balances</div></div>
         <div class="d-flex gap-2 flex-wrap">
