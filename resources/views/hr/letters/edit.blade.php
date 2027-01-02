@@ -21,7 +21,11 @@
                     <label class="form-label">Signature</label>
                     @php $cur = $letter->no_signature ? 'none' : (string) $letter->letter_signatory_id; @endphp
                     <select name="signatory" class="form-select raw-select">
+                        @if(config('letters.dsc'))
                         <option value="none" @selected(old('signatory', $cur) === 'none' || old('signatory', $cur) === '')>DSC token: leave space, I'll sign the PDF and upload it</option>
+                        @elseif($signatories->isEmpty())
+                            <option value="none">No signature yet: add the HR signature first</option>
+                        @endif
                         @foreach($signatories as $s)
                             <option value="{{ $s->id }}" @selected(old('signatory', $cur) == $s->id)>Signature image: {{ $s->name }}{{ $s->designation ? ', '.$s->designation : '' }}{{ $s->company ? ' ('.$s->company.')' : '' }}</option>
                         @endforeach

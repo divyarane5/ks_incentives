@@ -138,7 +138,7 @@
             @can('company-bank-view')
             <li class="menu-item {{ Request::segment(1) == 'company-bank' ? 'active' : '' }}">
                 <a href="{{ route('company-bank.index') }}" class="menu-link">
-                    <i class="menu-icon tf-icons bx bx-bank"></i>
+                    <i class="menu-icon tf-icons bx bx-credit-card"></i>
                     <div>Company Bank Accounts</div>
                 </a>
             </li>

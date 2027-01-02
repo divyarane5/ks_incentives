@@ -33,6 +33,7 @@ Route::middleware('auth')->group(function () {
 
     Route::get('me/letters', [LetterController::class, 'mine'])->name('letters.mine');
     Route::get('letter/{letter}/pdf', [LetterController::class, 'pdf'])->name('letters.pdf');
+    Route::post('me/letters/{letter}/acknowledge', [LetterController::class, 'acknowledgeMine'])->name('letters.acknowledge');
 
     // HR (KeyPeople module)
     Route::prefix('hr')->group(function () {
@@ -65,4 +66,11 @@ Route::middleware('auth')->group(function () {
         Route::post('celebrations', [CelebrationController::class, 'store'])->name('celebrations.store');
         Route::delete('celebrations/{post}', [CelebrationController::class, 'destroy'])->name('celebrations.destroy');
     });
+});
+
+// Private letter link from the email (no sign-in; the long random token is the key)
+Route::middleware('throttle:30,1')->group(function () {
+    Route::get('l/{token}', [LetterController::class, 'publicShow'])->name('letters.public');
+    Route::get('l/{token}/pdf', [LetterController::class, 'publicPdf'])->name('letters.public.pdf');
+    Route::post('l/{token}/acknowledge', [LetterController::class, 'publicAcknowledge'])->name('letters.public.ack');
 });
