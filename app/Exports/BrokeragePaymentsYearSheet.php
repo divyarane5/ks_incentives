@@ -55,15 +55,15 @@ class BrokeragePaymentsYearSheet implements FromArray, WithHeadings, WithTitle, 
                 optional($b->developer)->name,
                 $p->invoice_date ? Carbon::parse($p->invoice_date)->format('d-m-Y') : '',
                 (float) $p->invoice_percent,
-                (float) $p->invoice_amount,
+                $p->sign() * (float) $p->invoice_amount, // credit notes shown as minus
                 (float) $p->bank_received_amount,
                 $p->bank_received_date ? Carbon::parse($p->bank_received_date)->format('d-m-Y') : '',
                 (float) $p->tds_amount,
                 $outstanding,
-                ucwords(str_replace('_', ' ', (string) $p->status)),
+                $p->isCreditNote() ? 'Credit Note' : ucwords(str_replace('_', ' ', (string) $p->status)),
                 $p->remarks,
             ];
-            $sum['invoice'] += (float) $p->invoice_amount;
+            $sum['invoice'] += $p->sign() * (float) $p->invoice_amount;
             $sum['received'] += (float) $p->bank_received_amount;
             $sum['tds'] += (float) $p->tds_amount;
             $sum['outstanding'] += $outstanding;

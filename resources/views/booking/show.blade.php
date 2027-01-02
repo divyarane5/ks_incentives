@@ -244,10 +244,11 @@
       <div class="kp-panel-b">
          @forelse($payments as $payment)
          @php
-            $grand = (float) $payment->invoice_amount + (float) $payment->total_gst_amount;
-            $due = max(0, $grand - ((float) $payment->actual_receipt_amount + (float) $payment->tds_amount));
-            $chip = ['received' => 'ok', 'partial' => 'warn'][$payment->status] ?? 'bad';
-            $chipText = ['received' => 'Received', 'partial' => 'Part received', 'invoice_raised' => 'Awaiting payment'][$payment->status] ?? ucfirst(str_replace('_', ' ', (string) $payment->status));
+            $isCredit = $payment->isCreditNote();
+            $grand = $payment->sign() * ((float) $payment->invoice_amount + (float) $payment->total_gst_amount);
+            $due = $isCredit ? 0 : max(0, $grand - ((float) $payment->actual_receipt_amount + (float) $payment->tds_amount));
+            $chip = $isCredit ? '' : (['received' => 'ok', 'partial' => 'warn'][$payment->status] ?? 'bad');
+            $chipText = $isCredit ? 'Credit note (minus)' : (['received' => 'Received', 'partial' => 'Part received', 'invoice_raised' => 'Awaiting payment'][$payment->status] ?? ucfirst(str_replace('_', ' ', (string) $payment->status)));
          @endphp
          <div class="bkv-inv">
             <div class="bkv-inv-top">
@@ -255,7 +256,7 @@
                   <div class="t">{{ $payment->invoice_number ?: 'No invoice number' }}</div>
                   <div class="m">
                      {{ ucfirst(str_replace('_', ' ', $payment->invoice_type ?? 'invoice')) }}
-                     · {{ (float) $payment->invoice_percent > 0 ? $pct($payment->invoice_percent) : 'Additional' }}
+                     · {{ (float) $payment->invoice_percent > 0 ? ($isCredit ? '−' : '') . $pct($payment->invoice_percent) : ($isCredit ? 'Credit' : 'Additional') }}
                      · {{ $date($payment->invoice_date) }}
                   </div>
                </div>
@@ -265,8 +266,8 @@
                </div>
             </div>
             <div class="bkv-inv-grid">
-               <div><div class="l">Invoice</div><div class="v">{{ $inr($payment->invoice_amount) }}</div></div>
-               <div><div class="l">GST</div><div class="v">{{ $inr($payment->total_gst_amount) }}</div></div>
+               <div><div class="l">Invoice</div><div class="v">{{ $inr($payment->sign() * (float) $payment->invoice_amount) }}</div></div>
+               <div><div class="l">GST</div><div class="v">{{ $inr($payment->sign() * (float) $payment->total_gst_amount) }}</div></div>
                <div><div class="l">Received</div><div class="v">{{ $inr($payment->actual_receipt_amount) }}</div></div>
                <div><div class="l">In bank</div><div class="v">{{ $inr($payment->bank_received_amount) }}</div></div>
                <div><div class="l">TDS</div><div class="v">{{ $inr($payment->tds_amount) }}</div></div>

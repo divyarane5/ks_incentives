@@ -320,17 +320,21 @@ class BookingController extends Controller
             DeveloperBillingEntity::where('status',1)
             ->orderBy('entity_name')
             ->get();
-        // Financial years (April to March) from the first booking to today
+        // Financial years (April to March) that have at least one booking, newest first
+        // (same as Brokerage payments: years with nothing are not shown).
+        $financialYears = Booking::whereNotNull('booking_date')
+            ->where('booking_date', '>=', '2000-01-01')
+            ->selectRaw('DISTINCT IF(MONTH(booking_date) >= 4, YEAR(booking_date), YEAR(booking_date) - 1) AS fy')
+            ->pluck('fy')
+            ->map(fn ($y) => (int) $y)
+            ->sortDesc()
+            ->values()
+            ->all();
+        // Opens on the current year when it has bookings, else the latest year that has some
         $currentFy = now()->month >= 4 ? now()->year : now()->year - 1;
-        $firstDate = Booking::withTrashed()->min('booking_date');
-        $firstFy = $currentFy;
-        if ($firstDate) {
-            $first = \Carbon\Carbon::parse($firstDate);
-            $firstFy = min($currentFy, $first->month >= 4 ? $first->year : $first->year - 1);
-        }
-        $financialYears = range($currentFy, max($firstFy, $currentFy - 30));
+        $defaultFy = in_array($currentFy, $financialYears, true) ? $currentFy : ($financialYears[0] ?? '');
 
-         return view('booking.index', compact('companyBanks','developerBillingEntities','financialYears'));
+         return view('booking.index', compact('companyBanks','developerBillingEntities','financialYears','defaultFy'));
     }
 
     /** Lists the booking form needs: developers, projects (with their developer) and sales people. */

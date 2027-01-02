@@ -23,9 +23,13 @@ class BookingPaymentSummary
 
         $payments = BookingBrokeragePayment::where('booking_id', $bookingId);
 
-        $totalInvoicePercent = (float) $payments->sum('invoice_percent');
-        $totalInvoiceAmount = (float) $payments->sum('invoice_amount');
-        $totalGSTAmount = (float) $payments->sum('total_gst_amount');
+        // Credit notes count as minus on the invoiced side
+        $signed = (clone $payments)->selectRaw(BookingBrokeragePayment::signedSum('invoice_percent') . ' AS pct, '
+            . BookingBrokeragePayment::signedSum('invoice_amount') . ' AS amt, '
+            . BookingBrokeragePayment::signedSum('total_gst_amount') . ' AS gst')->toBase()->first();
+        $totalInvoicePercent = max(0, (float) $signed->pct);
+        $totalInvoiceAmount = max(0, (float) $signed->amt);
+        $totalGSTAmount = max(0, (float) $signed->gst);
         $totalGrandInvoiceAmount = $totalInvoiceAmount + $totalGSTAmount;
 
         // Total received from the developer (including GST)
