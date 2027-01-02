@@ -4,6 +4,8 @@
 @php
     use App\Services\QuarterlyIncentiveService as Q;
     $inr = fn ($v) => number_format((float) $v, 0);
+    $pool = Q::usesPoolScheme($fy);
+    $pct = fn ($v) => rtrim(rtrim(number_format((float) $v, 2), '0'), '.').'%';
     $totals = collect($rows)->groupBy('role')->map(fn ($g) => ['people' => $g->count(), 'payable' => $g->sum('payable')]);
 @endphp
 <style>
@@ -15,11 +17,20 @@
 <div class="container-xxl container-p-y">
 
     <h4 class="fw-bold mb-1">Incentives: Ledger &amp; Freeze</h4>
+    @if ($pool)
+    <p class="text-muted mb-4">
+        {{ $fy }} scheme: each quarter on its own ({{ \Carbon\Carbon::parse(Q::quarterOnly($fy, $quarter)[0])->format('d M Y') }}
+        to {{ \Carbon\Carbon::parse($period[1])->format('d M Y') }}). Each FOS's revenue in the quarter gives a rate on the whole revenue
+        (below ₹4 lakh 5%, ₹4 lakh to below ₹8 lakh 7.5%, ₹8 lakh and above 10%). The pool is shared FOS 50%, TL 25%, Sr. TL 15%, CH 10%.
+        People who have left are not paid.
+    </p>
+    @else
     <p class="text-muted mb-4">
         Each quarter is worked out on the year so far ({{ \Carbon\Carbon::parse($period[0])->format('d M Y') }}
         to {{ \Carbon\Carbon::parse($period[1])->format('d M Y') }}).
         Payable = incentive so far minus what earlier quarters froze. People who have left are not paid.
     </p>
+    @endif
 
     <div class="card mb-4">
         <div class="card-body">
@@ -58,6 +69,9 @@
         </div>
     </div>
 
+    @foreach ($notes ?? [] as $n)
+        <div class="alert alert-secondary py-2">{{ $n }}</div>
+    @endforeach
     @foreach ($warnings as $w)
         <div class="alert alert-warning py-2">{{ $w }}</div>
     @endforeach
@@ -116,6 +130,41 @@
 
     <div class="card">
         <div class="table-responsive">
+            @if ($pool)
+            <table class="table table-sm table-hover ledger-table mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Name</th>
+                        <th>Role</th>
+                        <th class="num" title="FOS: own revenue. Managers: revenue of the FOS bookings they are on. Brokerage received before GST (bank amount + TDS).">Revenue this quarter</th>
+                        <th class="num">Rate</th>
+                        <th class="num" title="FOS: their revenue x rate. Managers: the part of their FOS pools from the bookings they are on.">Pool</th>
+                        <th class="num">Share</th>
+                        <th class="num">Payable</th>
+                        <th>Note</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse ($rows as $r)
+                        <tr class="{{ $r['status'] === 'Exited' ? 'row-left' : '' }}">
+                            <td>
+                                {{ $r['name'] }}
+                                <div class="text-muted small">{{ $r['employee_code'] }}</div>
+                            </td>
+                            <td>{{ $r['role'] }}</td>
+                            <td class="num">{{ $inr($r['ytd_collection']) }}</td>
+                            <td class="num">{{ isset($r['details']['rate_percent']) ? $pct($r['details']['rate_percent']) : '' }}</td>
+                            <td class="num">{{ $inr($r['incentive_base']) }}</td>
+                            <td class="num">{{ $pct($r['slab_percent']) }}</td>
+                            <td class="num fw-semibold">{{ $inr($r['payable']) }}</td>
+                            <td class="small">{{ $r['note'] }}</td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="8" class="text-center text-muted py-4">No collections in this period.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+            @else
             <table class="table table-sm table-hover ledger-table mb-0">
                 <thead class="table-light">
                     <tr>
@@ -157,6 +206,7 @@
                     @endforelse
                 </tbody>
             </table>
+            @endif
         </div>
     </div>
 </div>

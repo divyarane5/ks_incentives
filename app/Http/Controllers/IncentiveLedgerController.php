@@ -44,6 +44,7 @@ class IncentiveLedgerController extends Controller
             $result = $this->service->calculate($fy, $quarter);
             $rows = $result['rows'];
             $warnings = $result['warnings'];
+            $notes = $result['notes'] ?? [];
             $frozenInfo = null;
         }
 
@@ -64,6 +65,7 @@ class IncentiveLedgerController extends Controller
             'role' => $role,
             'rows' => $rows,
             'warnings' => $warnings,
+            'notes' => $notes ?? [],
             'frozen' => $frozen,
             'frozenInfo' => $frozenInfo,
             'quarterStatus' => $quarterStatus,
