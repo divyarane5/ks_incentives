@@ -97,6 +97,20 @@
     .bd-more { font-size: .75rem; color: var(--kp-muted); margin-top: 6px; }
     .bd-mbar { height: 4px; border-radius: 99px; background: #eef1f6; margin-top: 4px; overflow: hidden; }
     .bd-mbar i { display: block; height: 100%; background: linear-gradient(90deg, var(--kp-navy), #2c4d86); }
+    .bd-count { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .bd-count.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .bd-count a { display: block; background: #f6f8fb; border-radius: 12px; padding: 10px 12px; text-decoration: none; border-left: 4px solid var(--c); min-width: 0; }
+    .bd-count .v { font-size: 1.35rem; font-weight: 800; color: var(--kp-navy); line-height: 1.2; }
+    .bd-count .l { font-size: .76rem; font-weight: 600; color: var(--kp-text); }
+    .bd-count .s { font-size: .7rem; color: var(--kp-muted); }
+    .bd-gaps details { border-bottom: 1px solid var(--kp-line); padding: 8px 0; }
+    .bd-gaps summary { display: flex; justify-content: space-between; align-items: center; cursor: pointer; list-style: none; font-size: .88rem; font-weight: 600; color: var(--kp-text); }
+    .bd-gaps summary::-webkit-details-marker { display: none; }
+    .bd-gaps .names { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .bd-gaps .names a { font-size: .76rem; padding: 3px 9px; border-radius: 999px; background: #f6f8fb; color: var(--kp-navy); text-decoration: none; }
+    .bd-gaps .names a.hot { background: #fde8e8; color: #b42318; }
+    .bd-gaps .names a b { font-weight: 700; }
+    @media (min-width: 768px) { .bd-count.four { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
     @media (min-width: 768px) {
         .bd-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
         .bd-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -150,24 +164,94 @@
             <div class="v">{{ $money($totals['revenue']) }}</div>
             <div class="s">{{ $totals['agreement'] > 0 ? number_format($totals['revenue'] * 100 / $totals['agreement'], 2).'% of agreement' : 'final revenue' }}</div>
         </a>
+        <a class="bd-stat" href="{{ $list(['status' => 'approved']) }}" style="--c:#6f42c1">
+            <div class="l">Total invoiced</div>
+            <div class="v">{{ $money($totals['invoiced']) }}</div>
+            <div class="s">{{ $money($totals['invoiced_gst']) }} with GST · {{ $pct($totals['invoiced'], $totals['revenue']) }}% of revenue</div>
+        </a>
+        <{{ $canPay ? 'a' : 'div' }} class="bd-stat" @if($canPay) href="{{ route('brokerage-payments.aging') }}" @endif style="--c:#b42318">
+            <div class="l">Pending collection</div>
+            <div class="v">{{ $money($totals['pending_collection']) }}</div>
+            <div class="s">invoiced, not yet received</div>
+        </{{ $canPay ? 'a' : 'div' }}>
         <a class="bd-stat" href="{{ route('booking.index', ['fy' => 'all', 'from' => $today->copy()->startOfMonth()->toDateString(), 'to' => $today->copy()->endOfMonth()->toDateString()]) }}" style="--c:#1a7f3c">
             <div class="l">Booked this month</div>
             <div class="v">{{ number_format($month->n) }}</div>
             <div class="s">{{ $today->format('F') }} · {{ $money($month->agreement) }}</div>
         </a>
-        <a class="bd-stat" href="{{ route('booking.index', ['fy' => 'all', 'status' => 'pending']) }}" style="--c:#e6a100">
-            <div class="l">Waiting for approval</div>
-            <div class="v">{{ number_format($waitingCount) }}</div>
-            <div class="s">all years</div>
-        </a>
-        <a class="bd-stat" href="{{ $list(['status' => 'cancelled']) }}" style="--c:#b42318">
-            <div class="l">Cancelled</div>
-            <div class="v">{{ number_format($totals['cancelled']) }}</div>
-            <div class="s">{{ $totals['bookings'] > 0 ? round($totals['cancelled'] * 100 / $totals['bookings']).'% of all booked' : 'none' }}</div>
-        </a>
     </div>
     @if($vsLast)
         <div class="kp-note" style="margin:-6px 0 12px;font-size:.74rem">Green/red tags compare 1 Apr – {{ $vsLast['to']->format('d M') }} with the same days last year ({{ number_format($vsLast['then']->n) }} bookings, {{ $money($vsLast['then']->agreement) }}).</div>
+    @endif
+
+    {{-- Booking status and payment status --}}
+    <div class="bd-grid two">
+        <div class="kp-panel">
+            <div class="kp-panel-h"><h2><i class="bx bx-check-shield"></i>Booking status</h2><span class="kp-note">{{ $periodText }}</span></div>
+            <div class="kp-panel-b">
+                <div class="bd-count">
+                    <a href="{{ $list(['status' => 'approved']) }}" style="--c:#1a7f3c"><div class="v">{{ number_format($totals['approved']) }}</div><div class="l">Approved</div></a>
+                    <a href="{{ $list(['status' => 'pending']) }}" style="--c:#e6a100"><div class="v">{{ number_format($totals['pending']) }}</div><div class="l">Pending</div></a>
+                    <a href="{{ $list(['status' => 'cancelled']) }}" style="--c:#b42318"><div class="v">{{ number_format($totals['cancelled']) }}</div><div class="l">Cancelled</div></a>
+                </div>
+                @php $allB = max(1, $totals['bookings']); @endphp
+                <div class="bd-split">
+                    <i style="width:{{ $totals['approved'] * 100 / $allB }}%;background:#1a7f3c"></i>
+                    <i style="width:{{ $totals['pending'] * 100 / $allB }}%;background:#e6a100"></i>
+                    <i style="width:{{ $totals['cancelled'] * 100 / $allB }}%;background:#b42318"></i>
+                </div>
+                <div class="kp-note" style="font-size:.74rem">{{ number_format($totals['bookings']) }} booked{{ $waitingCount != $totals['pending'] ? ' · '.number_format($waitingCount).' waiting for approval across all years' : '' }}</div>
+            </div>
+        </div>
+        <div class="kp-panel">
+            <div class="kp-panel-h"><h2><i class="bx bx-wallet"></i>Payment status</h2><span class="kp-note">approved bookings</span></div>
+            <div class="kp-panel-b">
+                <div class="bd-count">
+                    <a href="{{ $list(['status' => 'approved', 'payment' => 'completed']) }}" style="--c:#1a7f3c"><div class="v">{{ number_format($totals['paid_completed']) }}</div><div class="l">Completed</div></a>
+                    <a href="{{ $list(['status' => 'approved', 'payment' => 'partial']) }}" style="--c:#e6a100"><div class="v">{{ number_format($totals['paid_partial']) }}</div><div class="l">Partial</div></a>
+                    <a href="{{ $list(['status' => 'approved', 'payment' => 'pending']) }}" style="--c:#98a2b3"><div class="v">{{ number_format($totals['paid_pending']) }}</div><div class="l">Pending</div></a>
+                </div>
+                @php $paidAll = max(1, $totals['paid_completed'] + $totals['paid_partial'] + $totals['paid_pending']); @endphp
+                <div class="bd-split">
+                    <i style="width:{{ $totals['paid_completed'] * 100 / $paidAll }}%;background:#1a7f3c"></i>
+                    <i style="width:{{ $totals['paid_partial'] * 100 / $paidAll }}%;background:#e6a100"></i>
+                    <i style="width:{{ $totals['paid_pending'] * 100 / $paidAll }}%;background:#d0d5dd"></i>
+                </div>
+                <div class="kp-note" style="font-size:.74rem">{{ number_format($totals['not_invoiced']) }} approved {{ $totals['not_invoiced'] == 1 ? 'booking has' : 'bookings have' }} no invoice yet</div>
+            </div>
+        </div>
+    </div>
+
+    {{-- Projects, developers and missing ladders --}}
+    @if($masters)
+        @php $canEditP = auth()->user()->can('project-edit'); $canEditD = auth()->user()->can('developer-edit'); @endphp
+        <div class="kp-panel">
+            <div class="kp-panel-h"><h2><i class="bx bx-buildings"></i>Projects and developers</h2><span class="kp-note">ladders for {{ $periodText }}</span></div>
+            <div class="kp-panel-b">
+                <div class="bd-count four">
+                    <a href="{{ route('project.index') }}" style="--c:#011e48"><div class="v">{{ number_format($masters['projects']) }}</div><div class="l">Projects</div><div class="s">{{ number_format($masters['projects_active']) }} active · {{ number_format($masters['projects_booked']) }} booked</div></a>
+                    <a href="{{ route('developer.index') }}" style="--c:#2c4d86"><div class="v">{{ number_format($masters['developers']) }}</div><div class="l">Developers</div><div class="s">{{ number_format($masters['developers_active']) }} active · {{ number_format($masters['developers_booked']) }} booked</div></a>
+                    <a href="#no-site" data-open="no-site" style="--c:{{ $masters['no_site']->count() ? '#b42318' : '#1a7f3c' }}"><div class="v">{{ number_format($masters['no_site']->count()) }}</div><div class="l">Projects without site ladder</div><div class="s">{{ number_format($masters['no_site']->where('booked', true)->count()) }} of them have bookings</div></a>
+                    <a href="#no-aop" data-open="no-aop" style="--c:{{ $masters['no_aop']->count() ? '#b42318' : '#1a7f3c' }}"><div class="v">{{ number_format($masters['no_aop']->count()) }}</div><div class="l">Developers without AOP ladder</div><div class="s">{{ number_format($masters['no_aop']->where('booked', true)->count()) }} of them have bookings</div></a>
+                </div>
+                <div class="bd-gaps">
+                    @foreach([['no-site', 'Projects without a site ladder', $masters['no_site'], $canEditP ? 'project.edit' : null, 'project.index'], ['no-aop', 'Developers without an AOP ladder', $masters['no_aop'], $canEditD ? 'developer.edit' : null, 'developer.index']] as [$id, $label, $rows, $edit, $index])
+                        @if($rows->count())
+                            <details id="{{ $id }}">
+                                <summary><span>{{ $label }}</span><span class="bd-tag red">{{ $rows->count() }}</span></summary>
+                                <div class="names">
+                                    @foreach($rows->take(60) as $r)
+                                        <a href="{{ $edit ? route($edit, $r->id) : route($index) }}" class="{{ $r->booked ? 'hot' : '' }}">{{ $r->name }}@if($r->booked) <b>· booked</b>@endif</a>
+                                    @endforeach
+                                    @if($rows->count() > 60)<span class="small text-muted">+ {{ $rows->count() - 60 }} more</span>@endif
+                                </div>
+                            </details>
+                        @endif
+                    @endforeach
+                    <div class="kp-note" style="font-size:.72rem;margin-top:6px">Active ones, plus any with bookings in {{ $periodText }}, that have no active ladder {{ $fy ? 'whose dates fall in this year' : 'at all' }}. Bookings there get 0% for that ladder. {{ ($canEditP || $canEditD) ? 'Tap a name to add it.' : '' }}</div>
+                </div>
+            </div>
+        </div>
     @endif
 
     <div class="bd-grid wide">
@@ -224,26 +308,9 @@
                     <div class="bar"><i style="width:{{ $pct($totals['received'] + $totals['tds'], $totals['revenue']) }}%"></i></div>
                     <div class="note">{{ $pct($totals['received'] + $totals['tds'], $totals['revenue']) }}% of revenue · {{ $money($totals['received']) }} in bank + {{ $money($totals['tds']) }} TDS</div>
                 </div>
-                <{{ $canPay ? 'a' : 'div' }} class="bd-row" @if($canPay) href="{{ route('brokerage-payments.aging') }}" @endif style="margin-top:6px">
-                    <span class="bd-ic" style="background:#fde8e8;color:#b42318"><i class="bx bx-hourglass"></i></span>
-                    <div class="bd"><div class="t">{{ $money($totals['pending_collection']) }} pending collection</div><div class="m">invoiced (with GST), not yet received</div></div>
-                </{{ $canPay ? 'a' : 'div' }}>
-                <div class="bd-row">
-                    <span class="bd-ic" style="background:#fff6d9;color:#8a6d00"><i class="bx bx-receipt"></i></span>
-                    <div class="bd"><div class="t">{{ number_format($totals['not_invoiced']) }} approved {{ $totals['not_invoiced'] == 1 ? 'booking' : 'bookings' }} not invoiced</div><div class="m">no invoice raised yet</div></div>
-                </div>
-
-                @php $paidAll = max(1, $totals['paid_completed'] + $totals['paid_partial'] + $totals['paid_pending']); @endphp
-                <div class="hr-count mt-3 mb-0" style="font-size:.8rem">Payment status of approved bookings</div>
-                <div class="bd-split">
-                    <i style="width:{{ $totals['paid_completed'] * 100 / $paidAll }}%;background:#1a7f3c"></i>
-                    <i style="width:{{ $totals['paid_partial'] * 100 / $paidAll }}%;background:#e6a100"></i>
-                    <i style="width:{{ $totals['paid_pending'] * 100 / $paidAll }}%;background:#d0d5dd"></i>
-                </div>
-                <div class="bd-legend">
-                    <a href="{{ $list(['status' => 'approved', 'payment' => 'completed']) }}" style="--c:#1a7f3c">Completed <b>{{ number_format($totals['paid_completed']) }}</b></a>
-                    <a href="{{ $list(['status' => 'approved', 'payment' => 'partial']) }}" style="--c:#e6a100">Partial <b>{{ number_format($totals['paid_partial']) }}</b></a>
-                    <a href="{{ $list(['status' => 'approved', 'payment' => 'pending']) }}" style="--c:#d0d5dd">Pending <b>{{ number_format($totals['paid_pending']) }}</b></a>
+                <div class="st" style="--c:#b42318">
+                    <div class="l"><span>Pending collection</span><b>{{ $money($totals['pending_collection']) }}</b></div>
+                    <div class="note">invoiced with GST, not yet received or covered by TDS</div>
                 </div>
             </div>
         </div>
@@ -349,6 +416,9 @@
         });
     }
     draw('n');
+    document.querySelectorAll('[data-open]').forEach(function (a) {
+        a.addEventListener('click', function () { var d = document.getElementById(a.dataset.open); if (d) d.open = true; });
+    });
     document.querySelectorAll('[data-tabs]').forEach(function (tabs) {
         tabs.addEventListener('click', function (e) {
             var b = e.target.closest('button'); if (!b) return;

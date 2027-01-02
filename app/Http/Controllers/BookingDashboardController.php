@@ -61,6 +61,7 @@ class BookingDashboardController extends Controller
                 SUM(CASE WHEN booking_confirm <> 'cancelled' THEN agreement_value ELSE 0 END) AS agreement,
                 SUM(CASE WHEN booking_confirm <> 'cancelled' THEN final_revenue ELSE 0 END) AS revenue,
                 SUM(CASE WHEN booking_confirm <> 'cancelled' THEN total_invoice_amount ELSE 0 END) AS invoiced,
+                SUM(CASE WHEN booking_confirm <> 'cancelled' THEN total_grand_invoice_amount ELSE 0 END) AS invoiced_gst,
                 SUM(CASE WHEN booking_confirm <> 'cancelled' THEN total_received_amount ELSE 0 END) AS received,
                 SUM(CASE WHEN booking_confirm <> 'cancelled' THEN tds_amount ELSE 0 END) AS tds,
                 SUM(CASE WHEN booking_confirm <> 'cancelled' THEN pending_collection_amount ELSE 0 END) AS pending_collection,
@@ -161,9 +162,45 @@ class BookingDashboardController extends Controller
         $waitingCount = $base()->where(fn ($q) => $q->where('booking_confirm', 'pending')->orWhereNull('booking_confirm'))->count();
         $recent = $inPeriod()->with(['project', 'developer', 'user'])->orderByDesc('booking_date')->orderByDesc('id')->limit(8)->get();
 
+        // Projects, developers and missing ladders (company-wide masters, for people who manage them)
+        $masters = null;
+        if ($user->can('project-view') || $user->can('developer-view')) {
+            $from = $fy ? $start->toDateString() : null;
+            $to = $fy ? $end->toDateString() : null;
+            // A ladder counts when it is active and its dates overlap the period picked
+            $overlaps = fn ($q, $s, $e) => $q->where('status', 1)->when($from, fn ($w) => $w->whereDate($s, '<=', $to)->whereDate($e, '>=', $from));
+            $booked = fn ($col) => $inPeriod()->where(fn ($q) => $live($q))->whereNotNull($col)->distinct()->pluck($col)->map(fn ($v) => (int) $v)->flip();
+            $bookedProjects = $booked('project_id');
+            $bookedDevelopers = $booked('developer_id');
+
+            $projects = Project::with('developer:id,name')->get(['id', 'name', 'status', 'developer_id']);
+            $withSite = \App\Models\ProjectLadder::query()->where(fn ($q) => $overlaps($q, 'project_s_date', 'project_e_date'))
+                ->distinct()->pluck('project_id')->map(fn ($v) => (int) $v)->flip();
+            $developers = Developer::get(['id', 'name', 'status']);
+            $withAop = \App\Models\DeveloperLadder::query()->where(fn ($q) => $overlaps($q, 'aop_s_date', 'aop_e_date'))
+                ->distinct()->pluck('developer_id')->map(fn ($v) => (int) $v)->flip();
+
+            // Missing = active (or booked in the period) and no ladder for the period; booked ones first
+            $missing = function ($rows, $has, $booked) {
+                return $rows->filter(fn ($r) => ((int) $r->status === 1 || $booked->has($r->id)) && ! $has->has($r->id))
+                    ->sortBy(fn ($r) => ($booked->has($r->id) ? '0' : '1').strtolower($r->name))
+                    ->map(function ($r) use ($booked) { $r->booked = $booked->has($r->id); return $r; })->values();
+            };
+            $masters = [
+                'projects' => $projects->count(),
+                'projects_active' => $projects->where('status', 1)->count(),
+                'projects_booked' => $bookedProjects->count(),
+                'developers' => $developers->count(),
+                'developers_active' => $developers->where('status', 1)->count(),
+                'developers_booked' => $bookedDevelopers->count(),
+                'no_site' => $missing($projects, $withSite, $bookedProjects),
+                'no_aop' => $missing($developers, $withAop, $bookedDevelopers),
+            ];
+        }
+
         $scope = $seesAll ? 'All bookings' : ($teamIds && count($teamIds) > 1 ? 'You and your team' : 'Your bookings');
 
         return view('booking.dashboard', compact('years', 'fy', 'start', 'end', 'today', 'totals', 'month', 'vsLast',
-            'trend', 'quarters', 'board', 'waiting', 'waitingCount', 'recent', 'scope', 'seesAll', 'currentFy'));
+            'trend', 'quarters', 'board', 'waiting', 'waitingCount', 'recent', 'scope', 'seesAll', 'currentFy', 'masters'));
     }
 }
