@@ -363,8 +363,15 @@ class ImportUser implements ToCollection
                     unset($data[$f]);
                 }
             }
-            // People who have left (after this upload): their salary and manager stay as they are.
+            // Active after this upload, the sheet's leaving date is blank, but an old one is saved (e.g. a rejoinee's
+            // first stint): clear it, or they would count as left for incentives and team costing.
             $endStatus = $data['status'] ?? $user->status;
+            if (strcasecmp(trim((string) $endStatus), 'Active') === 0 && array_key_exists('leaving_date', $rec) && ! $has('leaving_date')
+                && $user->leaving_date && $this->applies('leaving_date')) {
+                $user->leaving_date = null;
+                $notes[] = 'Active in the sheet with no leaving date, so the old leaving date is cleared.';
+            }
+            // People who have left (after this upload): their salary and manager stay as they are.
             $leaver = strcasecmp(trim((string) $endStatus), 'Active') !== 0;
             if ($leaver) {
                 $dropped = array_intersect_key($data, array_flip(self::KEY_GROUPS['ctc']['fields']));
