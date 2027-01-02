@@ -1236,6 +1236,7 @@ class UserController extends Controller
                 'changes' => $import->getChanges(),
                 'errors' => $import->getErrors(),
                 'missing_managers' => $import->getMissingManagers(),
+                'inactive_managers' => $import->getInactiveManagers(),
                 'seconds' => round(microtime(true) - $started, 1),
             ],
         ]);
