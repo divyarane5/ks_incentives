@@ -315,10 +315,11 @@
             'incentive-slab-view',
             'incentive-calculation-view',
             'incentive-hierarchy-view',
-            'incentive-ledger-view'
+            'incentive-ledger-view',
+            'team-costing-view'
         ])
 
-        <li class="menu-item {{ in_array(Request::segment(1), ['incentives', 'incentive-slabs', 'incentive-ledger']) ? 'active open' : '' }}">
+        <li class="menu-item {{ in_array(Request::segment(1), ['incentives', 'incentive-slabs', 'incentive-ledger', 'team-costing']) ? 'active open' : '' }}">
 
             <a href="javascript:void(0);" class="menu-link menu-toggle">
                 <i class="menu-icon tf-icons bx bx-rupee"></i>
@@ -350,6 +351,15 @@
                 <li class="menu-item {{ Request::segment(1) == 'incentive-ledger' ? 'active' : '' }}">
                     <a href="{{ route('incentive-ledger.index') }}" class="menu-link">
                         <div>Ledger & Freeze</div>
+                    </a>
+                </li>
+                @endcan
+
+                {{-- Team costing --}}
+                @can('team-costing-view')
+                <li class="menu-item {{ Request::segment(1) == 'team-costing' ? 'active' : '' }}">
+                    <a href="{{ route('team-costing.index') }}" class="menu-link">
+                        <div>Team costing</div>
                     </a>
                 </li>
                 @endcan
