@@ -31,29 +31,23 @@ class ImportUser implements ToCollection
                 $row = $header->combine($row);
                 if (empty($row['employee_code'])) continue;
 
-                // ✅ Masters
-                $department = Department::firstOrCreate(
-                    ['name' => $this->nullIfNA($row['department'] ?? null)],
-                    ['created_by' => auth()->id() ?? 1]
-                );
-
-                $designation = Designation::firstOrCreate(
-                    ['name' => $this->nullIfNA($row['designation'] ?? null)],
-                    ['created_by' => auth()->id() ?? 1]
-                );
-
-                $location = Location::firstOrCreate(
-                    ['name' => $this->nullIfNA($row['work_location'] ?? null)],
-                    ['created_by' => auth()->id() ?? 1]
-                );
-
-                $businessUnit = BusinessUnit::firstOrCreate(
-                    ['name' => $this->nullIfNA($row['business_unit'] ?? null)],
-                    ['created_by' => auth()->id() ?? 1]
-                );
+                // ✅ Masters (an empty cell leaves the field alone instead of creating a blank entry)
+                $department = $this->master(Department::class, $row['department'] ?? null);
+                $designation = $this->master(Designation::class, $row['designation'] ?? null);
+                $location = $this->master(Location::class, $row['work_location'] ?? null);
+                $businessUnit = $this->master(BusinessUnit::class, $row['business_unit'] ?? null);
 
                 // ✅ Emergency split
-                $emergency = $this->splitEmergency($row['emergency_contact_name'] ?? null);
+                // Separate relationship / number columns win; otherwise split "Father - Name - 98xxxxxxx".
+                if ($header->contains('emergency_contact_relationship') || $header->contains('emergency_contact_number')) {
+                    $emergency = [
+                        'name' => $this->nullIfNA($row['emergency_contact_name'] ?? null),
+                        'relation' => $this->nullIfNA($row['emergency_contact_relationship'] ?? null),
+                        'number' => $this->nullIfNA($row['emergency_contact_number'] ?? null),
+                    ];
+                } else {
+                    $emergency = $this->splitEmergency($row['emergency_contact_name'] ?? null);
+                }
 
                 // ✅ Dates
                 $joiningDate = $this->parseDate($row['joining_date'] ?? null);
@@ -74,11 +68,7 @@ class ImportUser implements ToCollection
                     }
                 }
                 // ✅ Create / Update User
-                $user = User::updateOrCreate(
-                    [
-                        'employee_code' => $row['employee_code'], // ✅ unique key
-                    ],
-                    [
+                $data = [
                         'email' => $email, // already cleaned above
                         'official_email' => $email,
                         'employee_code' => $row['employee_code'],
@@ -150,8 +140,30 @@ class ImportUser implements ToCollection
                         'offer_letter_acknowledged' => 1,
                         'joining_letter_sent' => $this->yesNo($row['joining_letter_sent'] ?? null),
                         'joining_letter_acknowledged' => $this->yesNo($row['joining_letter_acknowledged'] ?? null),
-                    ]
-                );
+                        'pan_no' => $this->nullIfNA($row['pan_no'] ?? null),
+                        'aadhar_no' => $this->nullIfNA($row['aadhar_no'] ?? null),
+                        'work_off' => $this->nullIfNA($row['work_off'] ?? null),
+                    ];
+
+                $user = User::where('employee_code', $row['employee_code'])->first();
+                if ($user) {
+                    // People already in RealtySuite: an empty cell or a missing column never wipes what is saved.
+                    $fromColumn = [
+                        'entity' => 'entity', 'employment_status' => 'employment_status', 'pf_status' => 'pf_status',
+                        'annual_ctc' => 'current_ctc', 'probation_period_days' => 'confirm_date',
+                        'offer_letter_sent' => 'offer_letter_sent', 'offer_letter_acknowledged' => 'offer_letter_acknowledged',
+                        'joining_letter_sent' => 'joining_letter_sent', 'joining_letter_acknowledged' => 'joining_letter_acknowledged',
+                    ];
+                    foreach ($fromColumn as $field => $column) {
+                        if (! $header->contains($column)) unset($data[$field]);
+                    }
+                    if (! $header->contains('entity')) unset($data['entity']);
+                    $data = array_filter($data, fn ($v) => $v !== null && $v !== '');
+                    $user->fill($data)->save();
+                } else {
+                    $data['employee_code'] = $row['employee_code'];
+                    $user = User::create($data);
+                }
 
                 // New people get a one-off starting password; people already here keep theirs.
                 if ($user->wasRecentlyCreated || ! $user->password) {
@@ -188,7 +200,9 @@ class ImportUser implements ToCollection
                 if (!empty($row['reporting_manager'])) {
                     $this->managerMap[] = [
                         'user_id' => $user->id,
-                        'manager_name' => $this->normalizeName($row['reporting_manager'])
+                        'manager_name' => $this->normalizeName($row['reporting_manager']),
+                        'raw_name' => trim($row['reporting_manager']),
+                        'row' => $index + 2,
                     ];
                 }
 
@@ -213,7 +227,7 @@ class ImportUser implements ToCollection
             foreach ($this->managerMap as $key => $map) {
 
                 $managerName = strtolower(trim($map['manager_name']));
-                $managerId = $this->userMap[$managerName] ?? null;
+                $managerId = $this->userMap[$managerName] ?? $this->findManager($map['raw_name'], $map['user_id']);
 
                 if ($managerId) {
                     $user = User::find($map['user_id']);
@@ -233,6 +247,55 @@ class ImportUser implements ToCollection
                 }
             }
         }
+
+        foreach ($this->managerMap as $map) {
+            $this->errors[] = "Row {$map['row']}: reporting manager \"{$map['raw_name']}\" not found (or more than one match); manager not set.";
+        }
+    }
+
+    /**
+     * Find a reporting manager who is already in RealtySuite: by employee code, full name,
+     * first + last name, or a first name that only one Active person has.
+     */
+    private function findManager(string $name, int $userId): ?int
+    {
+        $name = trim(preg_replace('/\s+/', ' ', $name));
+        if ($name === '') return null;
+        $lower = mb_strtolower($name);
+
+        $pick = function ($query) use ($userId) {
+            $ids = $query->where('id', '!=', $userId)->pluck('id');
+            if ($ids->count() === 1) return (int) $ids->first();
+            if ($ids->count() > 1) {
+                $active = User::whereIn('id', $ids)->where('status', 'Active')->pluck('id');
+                if ($active->count() === 1) return (int) $active->first();
+            }
+            return null;
+        };
+
+        if ($id = $pick(User::whereRaw('LOWER(employee_code) = ?', [$lower]))) return $id;
+        if ($id = $pick(User::whereRaw('LOWER(TRIM(name)) = ?', [$lower]))) return $id;
+
+        $parts = explode(' ', $lower);
+        $first = $parts[0];
+        if (count($parts) >= 2) {
+            $last = end($parts);
+            return $pick(User::whereRaw('LOWER(first_name) = ?', [$first])->whereRaw('LOWER(last_name) = ?', [$last]))
+                ?? $pick(User::whereRaw('LOWER(name) LIKE ?', [$first.' %'])->whereRaw('LOWER(name) LIKE ?', ['% '.$last]));
+        }
+
+        return $pick(User::where('status', 'Active')->where(function ($q) use ($first) {
+            $q->whereRaw('LOWER(first_name) = ?', [$first])->orWhereRaw('LOWER(name) LIKE ?', [$first.' %']);
+        }));
+    }
+
+    /** Find a master entry by name (any case) or add it; an empty cell gives null. */
+    private function master(string $class, $value)
+    {
+        $value = $this->nullIfNA($value);
+        if ($value === null) return null;
+        return $class::whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($value)])->first()
+            ?? $class::create(['name' => $value, 'created_by' => auth()->id() ?? 1]);
     }
 
     private function parseDate($value)
