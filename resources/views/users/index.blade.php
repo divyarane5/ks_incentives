@@ -74,7 +74,7 @@
     </div>
 
     <div class="ul-tiles">
-        <button type="button" class="kp-fact" data-quick="all"><div class="l">All</div><div class="v">{{ $counts['all'] }}</div><div class="s">newest first</div></button>
+        <button type="button" class="kp-fact" data-quick="all"><div class="l">All</div><div class="v">{{ $counts['all'] }}</div><div class="s">latest joiners first</div></button>
         <button type="button" class="kp-fact" data-quick="active"><div class="l">Active</div><div class="v">{{ $counts['active'] }}</div><div class="s">people working now</div></button>
         <button type="button" class="kp-fact" data-quick="probation"><div class="l">On probation</div><div class="v">{{ $counts['probation'] }}</div><div class="s">not yet confirmed</div></button>
         <button type="button" class="kp-fact" data-quick="joined"><div class="l">New joiners</div><div class="v">{{ $counts['joined'] }}</div><div class="s">this and last 2 months</div></button>
@@ -179,6 +179,7 @@
                         <th>Status</th>
                         <th></th>
                         <th>Added</th>
+                        <th>Joined</th>
                     </tr>
                 </thead>
                 <tbody></tbody>
@@ -220,8 +221,10 @@ $(document).ready(function () {
             {data: 'status_badge', name: 'users.status', searchable: false, visible: false},
             {data: 'action', className: 'ul-col-action text-end', sortable: false, searchable: false},
             {data: 'id', name: 'users.id', searchable: false, visible: false},
+            {data: 'joining_date', name: 'users.joining_date', searchable: false, visible: false},
         ],
-        order: [[11, 'desc']],
+        // Latest joiners first (no joining date last), then the highest employee code.
+        order: [[12, 'desc'], [1, 'desc']],
         pageLength: 25,
         lengthMenu: [[10, 25, 50, 100, -1], [10, 25, 50, 100, 'All']],
         language: { lengthMenu: 'Show _MENU_', info: '_START_–_END_ of _TOTAL_', infoEmpty: 'Nobody found', zeroRecords: 'Nobody matches. Try clearing the filters.', processing: 'Loading…' }
