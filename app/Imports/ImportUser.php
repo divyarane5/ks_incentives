@@ -2,259 +2,675 @@
 
 namespace App\Imports;
 
-use App\Models\User;
+use App\Models\BusinessUnit;
 use App\Models\Department;
 use App\Models\Designation;
+use App\Models\EmployeeReportingManagerHistory;
+use App\Models\EmployeeSalaryHistory;
 use App\Models\Location;
-use App\Models\BusinessUnit;
-use Spatie\Permission\Models\Role;
-use Illuminate\Support\Facades\Hash;
-use Maatwebsite\Excel\Concerns\ToCollection;
+use App\Models\User;
+use App\Support\AccountAccess;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
+use Maatwebsite\Excel\Concerns\ToCollection;
+use Spatie\Permission\Models\Role;
 
+/**
+ * KeyHR employee Excel upload.
+ *
+ * Reads either the import template (employee_code, name, ...) or HR's own master sheet as it is
+ * (group headings above the header row, HR column names such as "D.O.J (dd-mm-yy)", several
+ * "Current Monthly Gross WEF ..." columns, of which the right-most filled one is used).
+ *
+ * Rules for people already in RealtySuite:
+ *  - an empty cell or a missing column never wipes a saved value;
+ *  - fields people edit themselves (KeyMe > My details) are only filled when blank;
+ *  - key fields (joining/leaving date, status, manager, CTC and salary split) change only when
+ *    $applyKeyFields is on;
+ *  - Admin / Superadmin roles are never given, and roles are never created.
+ * Codes that appear more than once: if every row is the same person (same PAN, Aadhaar or name),
+ * the row with the latest joining date is used (a rejoinee); otherwise the code is skipped.
+ *
+ * Run with $dryRun inside a transaction that the caller rolls back to get a preview: every change
+ * is collected in getChanges().
+ */
 class ImportUser implements ToCollection
 {
-    private $successCount = 0;
-    private $errors = [];
-    private $userMap = [];
-    private $managerMap = [];
-    /** New people added by this upload and their one-off starting passwords (shown to HR once). */
-    private $newLogins = [];
+    /** Changed only when HR ticks "also apply key fields". */
+    public const KEY_FIELDS = [
+        'joining_date', 'leaving_date', 'status', 'exit_status', 'reason_for_leaving', 'fnf_status',
+        'current_ctc', 'annual_ctc', 'monthly_basic', 'monthly_hra', 'special_allowance', 'conveyance_allowance',
+        'medical_reimbursement', 'professional_tax', 'pf_employer', 'pf_employee', 'net_deductions', 'net_salary',
+        'probation_period_days',
+    ];
+
+    private const MONEY = [
+        'current_ctc', 'annual_ctc', 'monthly_basic', 'monthly_hra', 'special_allowance', 'conveyance_allowance',
+        'medical_reimbursement', 'professional_tax', 'pf_employer', 'pf_employee', 'net_deductions', 'net_salary',
+    ];
+
+    private const DATES = ['joining_date', 'confirm_date', 'leaving_date', 'dob', 'marriage_date', 'pf_joining_date'];
+
+    /** Plain text fields copied as they are. */
+    private const TEXT = [
+        'name', 'title', 'first_name', 'middle_name', 'last_name', 'gender', 'official_contact', 'personal_contact',
+        'official_email', 'personal_email', 'location_handled', 'exit_status', 'reason_for_leaving', 'fnf_status',
+        'uan_number', 'bank_name', 'ifsc_code', 'bank_account_number', 'bank_account_name', 'bank_branch_name',
+        'bank_account_type', 'birthday_month', 'blood_group', 'communication_address', 'permanent_address',
+        'languages_known', 'education_qualification', 'marital_status', 'spouse_name', 'parents_contact',
+        'pan_no', 'aadhar_no', 'work_off', 'entity',
+    ];
+
+    private bool $dryRun;
+    private bool $applyKeyFields;
+
+    private int $successCount = 0;
+    private array $errors = [];
+    private array $changes = [];
+    private array $backup = [];
+    private array $newLogins = [];
+    /** code (lowercase) => user id, for people in this file. */
+    private array $userMap = [];
+    /** "first last" (lowercase) => code, for people in this file; false when two people share the name. */
+    private array $nameMap = [];
+    private array $managerMap = [];
+    private ?string $defaultHash = null;
+    private ?string $ctcFrom = null;
+    private array $rolesByKey = [];
+
+    public function __construct(bool $dryRun = false, bool $applyKeyFields = true)
+    {
+        $this->dryRun = $dryRun;
+        $this->applyKeyFields = $applyKeyFields;
+    }
 
     public function collection(Collection $rows): void
     {
-        $header = $rows->first()->map(fn($item) => strtolower(trim($item)));
-        $rows = $rows->slice(1);
+        $rows = $rows->values();
 
-        foreach ($rows as $index => $row) {
-            try {
-                $row = $header->combine($row);
-                if (empty($row['employee_code'])) continue;
+        // The header row is the first of the top rows that has an "Employee Code" cell (HR's sheet has group headings above it).
+        $headerAt = null;
+        foreach ($rows->take(6) as $i => $r) {
+            if (collect($r)->contains(fn ($v) => in_array($this->key($v), ['employee_code', 'emp_code', 'employee_id'], true))) {
+                $headerAt = $i;
+                break;
+            }
+        }
+        if ($headerAt === null) {
+            $this->errors[] = 'No "Employee Code" column found in the first rows of the file.';
+            return;
+        }
 
-                // ✅ Masters (an empty cell leaves the field alone instead of creating a blank entry)
-                $department = $this->master(Department::class, $row['department'] ?? null);
-                $designation = $this->master(Designation::class, $row['designation'] ?? null);
-                $location = $this->master(Location::class, $row['work_location'] ?? null);
-                $businessUnit = $this->master(BusinessUnit::class, $row['business_unit'] ?? null);
+        [$columns, $multi] = $this->mapHeaders(collect($rows[$headerAt])->all());
 
-                // ✅ Emergency split
-                // Separate relationship / number columns win; otherwise split "Father - Name - 98xxxxxxx".
-                if ($header->contains('emergency_contact_relationship') || $header->contains('emergency_contact_number')) {
-                    $emergency = [
-                        'name' => $this->nullIfNA($row['emergency_contact_name'] ?? null),
-                        'relation' => $this->nullIfNA($row['emergency_contact_relationship'] ?? null),
-                        'number' => $this->nullIfNA($row['emergency_contact_number'] ?? null),
-                    ];
-                } else {
-                    $emergency = $this->splitEmergency($row['emergency_contact_name'] ?? null);
-                }
-
-                // ✅ Dates
-                $joiningDate = $this->parseDate($row['joining_date'] ?? null);
-                $confirmDate = $this->parseDate($row['confirm_date'] ?? null);
-
-                // ✅ Probation days
-                $probationDays = ($joiningDate && $confirmDate)
-                    ? (strtotime($confirmDate) - strtotime($joiningDate)) / (60 * 60 * 24)
-                    : null;
-                $email = $this->nullIfNA($row['official_email'] ?? null);
-
-                if ($email) {
-                    $existingUser = User::where('email', $email)->first();
-
-                    if ($existingUser && $existingUser->employee_code != $row['employee_code']) {
-                        $this->errors[] = "Duplicate email found: " . $email;
-                        continue; // skip row
+        // Read every row into field => value.
+        $records = [];
+        foreach ($rows->slice($headerAt + 1) as $i => $r) {
+            $r = collect($r)->values()->all();
+            $rec = ['_row' => $i + 1];
+            foreach ($columns as $col => $field) {
+                $rec[$field] = $this->cell($r[$col] ?? null);
+            }
+            foreach ($multi as $field => $cols) {          // right-most filled column wins
+                foreach (array_reverse($cols, true) as $col => $label) {
+                    $v = $this->cell($r[$col] ?? null);
+                    if ($v !== null && $v !== '' && (float) str_replace(',', '', $v) > 0) {
+                        $rec[$field] = $v;
+                        $rec['_'.$field.'_label'] = $label;
+                        break;
                     }
                 }
-                // ✅ Create / Update User
-                $data = [
-                        'email' => $email, // already cleaned above
-                        'official_email' => $email,
-                        'employee_code' => $row['employee_code'],
+            }
+            $rec['employee_code'] = strtoupper(trim((string) ($rec['employee_code'] ?? '')));
+            if ($rec['employee_code'] === '' || ! preg_match('/[0-9]/', $rec['employee_code'])) {
+                continue;
+            }
+            $records[] = $rec;
+        }
 
-                        'entity' => 'Keystone Real Estate Advisory Pvt. Ltd.',
-                        'name' => $this->nullIfNA($row['name'] ?? null),
-                        'title' => $this->nullIfNA($row['title'] ?? null),
-                        'first_name' => $this->nullIfNA($row['first_name'] ?? null),
-                        'middle_name' => $this->nullIfNA($row['middle_name'] ?? null),
-                        'last_name' => $this->nullIfNA($row['last_name'] ?? null),
-                        'gender' => $this->nullIfNA($row['gender'] ?? null),
-                        'status' => $this->nullIfNA($row['status'] ?? null),
-                        'official_contact' => $this->nullIfNA($row['official_contact'] ?? null),
-                        'personal_contact' => $this->nullIfNA($row['personal_contact'] ?? null),
-                        'email' => $this->nullIfNA($row['official_email'] ?? null),
-                        'official_email' => $this->nullIfNA($row['official_email'] ?? null),
-                        'personal_email' => $this->nullIfNA($row['personal_email'] ?? null),
-                        'department_id' => $department->id ?? null,
-                        'designation_id' => $designation->id ?? null,
-                        'business_unit_id' => $businessUnit->id ?? null,
-                        'work_location_id' => $location->id ?? null,
-                        'location_handled' => $this->nullIfNA($row['location_handled'] ?? null),
-                        'joining_date' => $joiningDate,
-                        'confirm_date' => $confirmDate,
-                        'leaving_date' => $this->parseDate($row['leaving_date'] ?? null),
-                        'probation_period_days' => $probationDays,
-                        'employment_status' => strtolower($row['employment_status'] ?? 'probation'),
-                        'exit_status' => $this->nullIfNA($row['exit_status'] ?? null),
-                        'reason_for_leaving' => $this->nullIfNA($row['reason_for_leaving'] ?? null),
-                        'fnf_status' => $this->nullIfNA($row['fnf_status'] ?? null),
-                        'current_ctc' => $row['current_ctc'] ?? null,
-                        'annual_ctc' => isset($row['current_ctc']) ? ($row['current_ctc'] * 12) : null,
-                        'monthly_basic' => $row['monthly_basic'] ?? null,
-                        'monthly_hra' => $row['monthly_hra'] ?? null,
-                        'special_allowance' => $row['special_allowance'] ?? null,
-                        'conveyance_allowance' => $row['conveyance_allowance'] ?? null,
-                        'medical_reimbursement' => $row['medical_reimbursement'] ?? null,
-                        'professional_tax' => $row['professional_tax'] ?? null,
-                        'pf_employer' => $row['pf_employer'] ?? null,
-                        'pf_employee' => $row['pf_employee'] ?? null,
-                        'net_deductions' => $row['net_deductions'] ?? null,
-                        'net_salary' => $row['net_salary'] ?? null,
-                        'pf_status' => $this->pfStatus($row['pf_status'] ?? null),
-                        'pf_joining_date' => $this->parseDate($row['pf_joining_date'] ?? null),
-                        'uan_number' => $this->nullIfNA($row['uan_number'] ?? null),
-                        'bank_name' => $this->nullIfNA($row['bank_name'] ?? null),
-                        'ifsc_code' => $this->nullIfNA($row['ifsc_code'] ?? null),
-                        'bank_account_number' => $this->nullIfNA($row['bank_account_number'] ?? null),
-                        'bank_account_name' => $this->nullIfNA($row['bank_account_name'] ?? null),
-                        'bank_branch_name' => $this->nullIfNA($row['bank_branch_name'] ?? null),
-                        'bank_account_type' => $this->nullIfNA($row['bank_account_type'] ?? null),
-                        'dob' => $this->parseDate($row['dob'] ?? null),
-                        'age' => $row['age'] ?? null,
-                        'birthday_month' => $this->nullIfNA($row['birthday_month'] ?? null),
-                        'blood_group' => $this->nullIfNA($row['blood_group'] ?? null),
-                        'communication_address' => $this->nullIfNA($row['communication_address'] ?? null),
-                        'permanent_address' => $this->nullIfNA($row['permanent_address'] ?? null),
-                        'languages_known' => $this->nullIfNA($row['languages_known'] ?? null),
-                        'education_qualification' => $this->nullIfNA($row['education_qualification'] ?? null),
-                        'marital_status' => $this->nullIfNA($row['marital_status'] ?? null),
-                        'marriage_date' => $this->parseDate($row['marriage_date'] ?? null),
-                        'spouse_name' => $this->nullIfNA($row['spouse_name'] ?? null),
-                        'parents_contact' => $this->nullIfNA($row['parents_contact'] ?? null),
-                        'emergency_contact_name' => $emergency['name'],
-                        'emergency_contact_relationship' => $emergency['relation'],
-                        'emergency_contact_number' => $emergency['number'],
-                        // ✅ Letter flags
-                        'offer_letter_sent' => $this->yesNo($row['offer_letter_sent'] ?? null),
-                        'offer_letter_acknowledged' => 1,
-                        'joining_letter_sent' => $this->yesNo($row['joining_letter_sent'] ?? null),
-                        'joining_letter_acknowledged' => $this->yesNo($row['joining_letter_acknowledged'] ?? null),
-                        'pan_no' => $this->nullIfNA($row['pan_no'] ?? null),
-                        'aadhar_no' => $this->nullIfNA($row['aadhar_no'] ?? null),
-                        'work_off' => $this->nullIfNA($row['work_off'] ?? null),
-                    ];
+        $records = $this->resolveRepeats($records);
 
-                $user = User::where('employee_code', $row['employee_code'])->first();
-                if ($user) {
-                    // People already in RealtySuite: an empty cell or a missing column never wipes what is saved.
-                    $fromColumn = [
-                        'entity' => 'entity', 'employment_status' => 'employment_status', 'pf_status' => 'pf_status',
-                        'annual_ctc' => 'current_ctc', 'probation_period_days' => 'confirm_date',
-                        'offer_letter_sent' => 'offer_letter_sent', 'offer_letter_acknowledged' => 'offer_letter_acknowledged',
-                        'joining_letter_sent' => 'joining_letter_sent', 'joining_letter_acknowledged' => 'joining_letter_acknowledged',
-                    ];
-                    foreach ($fromColumn as $field => $column) {
-                        if (! $header->contains($column)) unset($data[$field]);
-                    }
-                    if (! $header->contains('entity')) unset($data['entity']);
-                    $data = array_filter($data, fn ($v) => $v !== null && $v !== '');
-                    $user->fill($data)->save();
-                } else {
-                    $data['employee_code'] = $row['employee_code'];
-                    $user = User::create($data);
-                }
+        $this->defaultHash = Hash::make(AccountAccess::newEmployeePassword()); // hash once: far faster for big files
+        $this->rolesByKey = Role::where('guard_name', 'web')->get()->keyBy(fn ($r) => $this->roleKey($r->name))->all();
 
-                // New people start on Welcome@123 (must change it at first sign-in); people already here keep theirs.
-                if ($user->wasRecentlyCreated || ! $user->password) {
-                    $temp = \App\Support\AccountAccess::newEmployeePassword();
-                    $user->password = Hash::make($temp);
-                    if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'must_change_password')) {
-                        $user->must_change_password = true;
-                    }
-                    $user->save();
-                    $this->newLogins[] = [
-                        'code' => $user->employee_code, 'name' => $user->name ?: trim($user->first_name.' '.$user->last_name),
-                        'login' => $user->employee_code ?: $user->email, 'password' => $temp,
-                        'phone' => \App\Support\PeopleFormat::intlPhone($user->personal_contact ?: $user->official_contact),
-                    ];
-                }
-
-                // ✅ Role: only roles that already exist; Admin / Superadmin are never given by an upload.
-                if (!empty($row['role'])) {
-                    $roleName = trim(preg_replace('/\s+/', ' ', $row['role']));
-                    $who = "Row ".($index + 1)." ({$row['employee_code']})";
-                    $role = $this->findRole($roleName);
-                    if (! $role) {
-                        $this->errors[] = "{$who}: role \"{$roleName}\" doesn't exist in RealtySuite; role not set. Pick one on their profile.";
-                    } elseif (in_array(strtolower($role->name), array_map('strtolower', [config('roles.SUPER_ADMIN'), config('roles.ADMIN'), 'Super Admin']), true)) {
-                        $this->errors[] = "{$who}: the sheet says {$roleName}. Admin access is never given by an upload; set it by hand on their profile if it's right.";
-                    } elseif (! $user->hasRole($role->name) || (int) $user->role_id !== (int) $role->id) {
-                        $user->syncRoles([$role]);
-                        $user->role_id = $role->id;
-                        $user->save();
-                    }
-                }
-
-                // ✅ Manager mapping
-                if (!empty($row['reporting_manager'])) {
-                    $this->managerMap[] = [
-                        'user_id' => $user->id,
-                        'manager_name' => $this->normalizeName($row['reporting_manager']),
-                        'raw_name' => trim($row['reporting_manager']),
-                        'row' => ($index + 1).' ('.$user->employee_code.($user->name ? ', '.$user->name : '').')',
-                    ];
-                }
-
-                // ✅ Store mappings
-                $this->userMap[$this->normalizeName($user->name)] = $user->id;
-                $this->userMap[strtolower(trim($user->employee_code))] = $user->id;
-
-                $this->successCount++;
-
-            } catch (\Throwable $e) {
-                $this->errors[] = "Row " . ($index + 1) . ": " . $e->getMessage();
+        // Everyone in the file, so managers listed in the same file match whatever the row order.
+        foreach ($records as $rec) {
+            if (! empty($rec['name'])) {
+                $n = $this->normalizeName($this->cleanName($rec['name']));
+                $this->nameMap[$n] = (isset($this->nameMap[$n]) && $this->nameMap[$n] !== $rec['employee_code']) ? false : $rec['employee_code'];
             }
         }
 
-        // ✅ Assign managers after all users are created
+        foreach ($records as $rec) {
+            try {
+                $this->importRow($rec);
+            } catch (\Throwable $e) {
+                $this->errors[] = "Row {$rec['_row']} ({$rec['employee_code']}): ".$e->getMessage();
+            }
+        }
+
         $this->assignManagers();
     }
 
-    private function assignManagers()
+    /** Several rows with one code: keep the latest stint when they are clearly one person, else skip the code. */
+    private function resolveRepeats(array $records): array
     {
-        for ($i = 0; $i < 3; $i++) {
-            foreach ($this->managerMap as $key => $map) {
+        $byCode = [];
+        foreach ($records as $rec) {
+            $byCode[$rec['employee_code']][] = $rec;
+        }
 
-                $managerName = strtolower(trim($map['manager_name']));
-                $managerId = $this->userMap[$managerName] ?? $this->findManager($map['raw_name'], $map['user_id']);
+        $out = [];
+        foreach ($byCode as $code => $list) {
+            if (count($list) === 1) {
+                $out[] = $list[0];
+                continue;
+            }
+            $rowsText = implode(', ', array_column($list, '_row'));
+            $same = true;
+            for ($i = 1; $i < count($list); $i++) {
+                if (! $this->samePerson($list[0], $list[$i])) {
+                    $same = false;
+                }
+            }
+            if (! $same) {
+                $names = implode(' / ', array_unique(array_map(fn ($r) => $this->cleanName($r['name'] ?? '?'), $list)));
+                $this->errors[] = "{$code} is on rows {$rowsText} for different people ({$names}); skipped. Give each person their own code in the sheet.";
+                continue;
+            }
+            usort($list, fn ($a, $b) => strcmp((string) $this->parseDate($a['joining_date'] ?? null), (string) $this->parseDate($b['joining_date'] ?? null)) ?: $a['_row'] <=> $b['_row']);
+            $use = end($list);
+            $use['_rejoin'] = "{$code} is on rows {$rowsText} (same person): used row {$use['_row']}, joined ".($this->parseDate($use['joining_date'] ?? null) ?: 'date not given').'.';
+            $out[] = $use;
+        }
 
-                if ($managerId) {
-                    $user = User::find($map['user_id']);
-                    if ($user && (int) $user->reporting_manager_id !== (int) $managerId) {
-                        $user->update(['reporting_manager_id' => $managerId]);
-                    }
-                    // Keep the manager history in step (does nothing if unchanged).
-                    if ($user) {
-                        \App\Models\EmployeeReportingManagerHistory::record(
-                            $user, (int) $managerId,
-                            $user->reportingManagerHistories()->exists() ? now() : ($user->joining_date ?: now()),
-                            'Excel import'
-                        );
-                    }
+        usort($out, fn ($a, $b) => $a['_row'] <=> $b['_row']);
+        return $out;
+    }
 
-                    unset($this->managerMap[$key]);
+    private function samePerson(array $a, array $b): bool
+    {
+        foreach (['pan_no', 'aadhar_no'] as $f) {
+            $x = preg_replace('/\s+/', '', strtoupper((string) ($a[$f] ?? '')));
+            $y = preg_replace('/\s+/', '', strtoupper((string) ($b[$f] ?? '')));
+            if ($x !== '' && $y !== '') {
+                return $x === $y;
+            }
+        }
+        $x = $this->normalizeName($this->cleanName($a['name'] ?? ''));
+        $y = $this->normalizeName($this->cleanName($b['name'] ?? ''));
+        return $x !== '' && $x === $y;
+    }
+
+    private function importRow(array $rec): void
+    {
+        $code = $rec['employee_code'];
+        $who = "Row {$rec['_row']} ({$code})";
+        $has = fn ($f) => array_key_exists($f, $rec) && $rec[$f] !== null && $rec[$f] !== '';
+
+        $data = [];
+        foreach (self::TEXT as $f) {
+            if ($has($f)) {
+                $data[$f] = $f === 'name' ? $this->cleanName($rec[$f]) : $rec[$f];
+            }
+        }
+        foreach (['official_email', 'personal_email'] as $f) {
+            if (isset($data[$f])) $data[$f] = strtolower($data[$f]);
+        }
+        if (isset($data['official_email'])) {
+            $data['email'] = $data['official_email'];
+        }
+        foreach (self::DATES as $f) {
+            if ($has($f) && ($d = $this->parseDate($rec[$f]))) {
+                $data[$f] = $d;
+            }
+        }
+        foreach (self::MONEY as $f) {
+            if ($has($f) && is_numeric($n = str_replace(',', '', $rec[$f]))) {
+                $data[$f] = round((float) $n, 2);
+            }
+        }
+        if (isset($data['current_ctc']) && ! isset($data['annual_ctc'])) {
+            $data['annual_ctc'] = round($data['current_ctc'] * 12, 2);
+        }
+        if ($has('age') && is_numeric($rec['age'])) {
+            $data['age'] = (int) $rec['age'];
+        }
+        if ($has('status')) {
+            $data['status'] = $this->status($rec['status']);
+        }
+        if ($has('employment_status')) {
+            $e = strtolower($rec['employment_status']);
+            if (str_contains($e, 'confirm')) $data['employment_status'] = 'confirmed';
+            elseif (str_contains($e, 'probation')) $data['employment_status'] = 'probation';
+        }
+        if ($has('pf_status')) {
+            $data['pf_status'] = $this->pfStatus($rec['pf_status']);
+        }
+        foreach (['offer_letter_sent', 'offer_letter_acknowledged', 'joining_letter_sent', 'joining_letter_acknowledged'] as $f) {
+            if ($has($f)) $data[$f] = $this->yesNo($rec[$f]);
+        }
+        if (! empty($data['joining_date']) && ! empty($data['confirm_date'])) {
+            $data['probation_period_days'] = (int) round((strtotime($data['confirm_date']) - strtotime($data['joining_date'])) / 86400);
+        }
+
+        // Emergency contact: separate columns, or "Father - Name - 98xxxxxxxx" in one cell.
+        if ($has('emergency_contact_relationship') || $has('emergency_contact_number')) {
+            foreach (['emergency_contact_name', 'emergency_contact_relationship', 'emergency_contact_number'] as $f) {
+                if ($has($f)) $data[$f] = $rec[$f];
+            }
+        } elseif ($has('emergency_contact_name')) {
+            $e = $this->splitEmergency($rec['emergency_contact_name']);
+            $data += array_filter(['emergency_contact_name' => $e['name'], 'emergency_contact_relationship' => $e['relation'], 'emergency_contact_number' => $e['number']]);
+        }
+
+        // Masters: an empty cell leaves the field alone.
+        foreach (['department' => [Department::class, 'department_id'], 'designation' => [Designation::class, 'designation_id'],
+                  'work_location' => [Location::class, 'work_location_id'], 'business_unit' => [BusinessUnit::class, 'business_unit_id']] as $f => [$class, $col]) {
+            if ($has($f) && ($m = $this->master($class, $rec[$f]))) {
+                $data[$col] = $m->id;
+            }
+        }
+
+        $user = User::withTrashed()->where('employee_code', $code)->first();
+        if ($user && $user->trashed()) {
+            $this->errors[] = "{$who}: this code belongs to a deleted employee; skipped.";
+            return;
+        }
+
+        if (! empty($data['email'])) {
+            $clash = User::where(fn ($q) => $q->where('email', $data['email'])->orWhere('official_email', $data['email']))
+                ->where('employee_code', '!=', $code)->first();
+            if ($clash) {
+                $this->errors[] = "{$who}: official email {$data['email']} is already used by {$clash->employee_code} {$clash->name}; email not changed.";
+                unset($data['email'], $data['official_email']);
+            }
+        }
+
+        $isNew = ! $user;
+        $notes = [];
+        if (! empty($rec['_rejoin'])) $notes[] = $rec['_rejoin'];
+
+        if ($isNew) {
+            if (empty($data['name']) && empty($data['first_name'])) {
+                $this->errors[] = "{$who}: no name; skipped.";
+                return;
+            }
+            $data['employee_code'] = $code;
+            $data['entity'] ??= 'Keystone Real Estate Advisory Pvt. Ltd.';
+            $data['employment_status'] ??= 'probation';
+            $data['name'] ??= trim(($data['first_name'] ?? '').' '.($data['last_name'] ?? ''));
+            $user = new User();
+            $user->forceFill($data);
+            $user->password = $this->defaultHash;
+            if (Schema::hasColumn('users', 'must_change_password')) {
+                $user->must_change_password = true;
+            }
+            $user->save();
+            $this->newLogins[] = [
+                'code' => $code, 'name' => $user->name, 'login' => $code, 'password' => AccountAccess::newEmployeePassword(),
+                'phone' => \App\Support\PeopleFormat::intlPhone($user->personal_contact ?: $user->official_contact),
+            ];
+            if (! empty($data['annual_ctc'])) {
+                $this->salaryHistory($user, $user->joining_date ?: now()->toDateString(), 'Joining (Excel upload)');
+            }
+            $this->changes[$code] = ['code' => $code, 'name' => $user->name, 'kind' => 'new', 'status' => $user->status,
+                'designation' => optional(Designation::find($user->designation_id))->name, 'joining' => $user->joining_date, 'fields' => [], 'notes' => $notes];
+        } else {
+            $selfEdited = \App\Http\Requests\UserProfileRequest::SELF_FIELDS;
+            $held = [];
+            foreach ($data as $f => $v) {
+                $current = $user->getAttribute($f);
+                if (in_array($f, $selfEdited, true) && $current !== null && trim((string) $current) !== '') {
+                    unset($data[$f]);              // live wins on what people edit themselves
+                } elseif (! $this->applyKeyFields && in_array($f, self::KEY_FIELDS, true)) {
+                    if ($this->differs($current, $v, $f)) $held[$f] = [$this->show($current, $f), $this->show($v, $f)];
+                    unset($data[$f]);
+                }
+            }
+            $user->fill(array_intersect_key($data, array_flip($user->getFillable())));
+            foreach (array_diff_key($data, array_flip($user->getFillable())) as $f => $v) {
+                $user->setAttribute($f, $v);
+            }
+            $fields = [];
+            foreach ($user->getDirty() as $f => $v) {
+                $old = $user->getOriginal($f);
+                if (! $this->differs($old, $v, $f)) {
+                    $user->setAttribute($f, $old);
+                    continue;
+                }
+                $fields[$f] = [$this->show($old, $f), $this->show($v, $f), in_array($f, self::KEY_FIELDS, true)];
+                $this->backup[$code][$f] = $old;
+            }
+            $ctcChanged = $user->isDirty('annual_ctc');
+            if ($user->isDirty()) {
+                $user->save();
+            }
+            if ($ctcChanged && $user->annual_ctc) {
+                $from = $this->ctcFrom($rec) ?? now()->toDateString();
+                if ($user->joining_date && $from < \Carbon\Carbon::parse($user->joining_date)->toDateString()) {
+                    $from = \Carbon\Carbon::parse($user->joining_date)->toDateString();
+                }
+                $this->salaryHistory($user, $from, 'Excel upload');
+                $notes[] = 'Salary history: new CTC from '.\Carbon\Carbon::parse($from)->format('j M Y').'.';
+            }
+            $this->changes[$code] = ['code' => $code, 'name' => $user->name, 'kind' => $fields ? 'updated' : 'unchanged',
+                'fields' => $fields, 'held' => $held, 'notes' => $notes];
+        }
+
+        // Role: only roles that already exist; Admin / Superadmin are never given by an upload.
+        if ($has('role')) {
+            $roleName = trim(preg_replace('/\s+/', ' ', $rec['role']));
+            $role = $this->rolesByKey[$this->roleKey($roleName)] ?? null;
+            if (! $role) {
+                $this->errors[] = "{$who}: role \"{$roleName}\" doesn't exist in RealtySuite; role not set. Pick one on their profile.";
+            } elseif (in_array($this->roleKey($role->name), ['admin', 'superadmin'], true)) {
+                $this->errors[] = "{$who}: the sheet says {$roleName}. Admin access is never given by an upload; set it by hand on their profile if it's right.";
+            } elseif (! $user->hasRole($role->name) || (int) $user->role_id !== (int) $role->id) {
+                $old = $user->getRoleNames()->implode(', ');
+                $user->syncRoles([$role]);
+                $user->role_id = $role->id;
+                $user->saveQuietly();
+                if (! $isNew) {
+                    $this->changes[$code]['fields']['role'] = [$old ?: '—', $role->name, false];
+                    $this->changes[$code]['kind'] = 'updated';
+                    $this->backup[$code]['role'] = $old;
                 }
             }
         }
 
+        if ($has('reporting_manager')) {
+            $this->managerMap[] = ['user_id' => $user->id, 'code' => $code, 'raw' => trim($rec['reporting_manager']), 'row' => $rec['_row'], 'new' => $isNew];
+        }
+        $this->userMap[strtolower($code)] = $user->id;
+        $this->successCount++;
+    }
+
+    private function assignManagers(): void
+    {
+        $names = [];   // cache: raw manager text => id
         foreach ($this->managerMap as $map) {
-            $this->errors[] = "Row {$map['row']}: reporting manager \"{$map['raw_name']}\" not found, or more than one person has that name. Set the manager on KeyHR > Manager history.";
+            $raw = $map['raw'];
+            $k = strtolower($raw);
+            if (! array_key_exists($k, $names)) {
+                $id = $this->userMap[$k] ?? null;                                   // a code in the file
+                if (! $id && ($codeInFile = $this->nameMap[$this->normalizeName($this->cleanName($raw))] ?? null)) {
+                    $id = $this->userMap[strtolower($codeInFile)] ?? null;          // a name in the file
+                }
+                $names[$k] = $id ?: $this->findManager($this->cleanName($raw), 0);
+            }
+            $managerId = $names[$k];
+            $who = "Row {$map['row']} ({$map['code']})";
+            if (! $managerId || (int) $managerId === (int) $map['user_id']) {
+                $this->errors[] = "{$who}: reporting manager \"{$raw}\" not found, or more than one person has that name. Set the manager on KeyHR > Manager history.";
+                continue;
+            }
+            $user = User::find($map['user_id']);
+            if (! $user || (int) $user->reporting_manager_id === (int) $managerId) {
+                continue;
+            }
+            $oldName = $user->reporting_manager_id ? optional(User::find($user->reporting_manager_id))->name : null;
+            $newName = optional(User::find($managerId))->name;
+            if (! $map['new'] && ! $this->applyKeyFields) {
+                $this->changes[$map['code']]['held']['reporting_manager'] = [$oldName ?: '—', $newName];
+                continue;
+            }
+            $user->reporting_manager_id = $managerId;
+            $user->saveQuietly();
+            EmployeeReportingManagerHistory::record(
+                $user, (int) $managerId,
+                $map['new'] || ! $user->reportingManagerHistories()->exists() ? ($user->joining_date ?: now()) : now(),
+                'Excel import'
+            );
+            if (! $map['new']) {
+                $this->changes[$map['code']]['fields']['reporting_manager'] = [$oldName ?: '—', $newName, true];
+                $this->changes[$map['code']]['kind'] = 'updated';
+                $this->backup[$map['code']]['reporting_manager_id'] = $user->getOriginal('reporting_manager_id');
+            } else {
+                $this->changes[$map['code']]['manager'] = $newName;
+            }
         }
     }
 
+    private function salaryHistory(User $user, $from, string $reason): void
+    {
+        EmployeeSalaryHistory::create([
+            'user_id' => $user->id, 'annual_ctc' => $user->annual_ctc, 'monthly_basic' => $user->monthly_basic,
+            'monthly_hra' => $user->monthly_hra, 'special_allowance' => $user->special_allowance,
+            'conveyance_allowance' => $user->conveyance_allowance, 'medical_reimbursement' => $user->medical_reimbursement,
+            'professional_tax' => $user->professional_tax, 'pf_employer' => $user->pf_employer, 'pf_employee' => $user->pf_employee,
+            'net_deductions' => $user->net_deductions, 'net_salary' => $user->net_salary,
+            'change_reason' => $reason, 'effective_from' => \Carbon\Carbon::parse($from)->toDateString(), 'changed_by' => auth()->id(),
+        ]);
+    }
+
+    /** "Annual CTC WEF Oct 2026" => 2026-10-01. */
+    private function ctcFrom(array $rec): ?string
+    {
+        $label = $rec['_annual_ctc_label'] ?? $rec['_current_ctc_label'] ?? '';
+        if (preg_match('/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[^0-9]*(\d{2,4})/i', $label, $m)) {
+            $y = strlen($m[2]) === 2 ? '20'.$m[2] : $m[2];
+            return date('Y-m-d', strtotime("1 {$m[1]} {$y}"));
+        }
+        return null;
+    }
+
+    // ---------------------------------------------------------------- headers
+
+    /** Column index => field, plus fields read from several columns (right-most filled wins). */
+    private function mapHeaders(array $headers): array
+    {
+        $columns = [];
+        $multi = [];
+        $taken = [];
+        foreach ($headers as $col => $label) {
+            $h = $this->key($label);
+            if ($h === '') continue;
+
+            if (str_starts_with($h, 'current_monthly_gross') || $h === 'current_ctc') {
+                $multi['current_ctc'][$col] = (string) $label;
+                continue;
+            }
+            if (str_starts_with($h, 'annual_ctc')) {
+                $multi['annual_ctc'][$col] = (string) $label;
+                continue;
+            }
+
+            $field = $this->fieldFor($h);
+            if ($field === 'status' && isset($taken['status'])) {
+                $field = isset($taken['employment_status']) ? null : 'employment_status';   // HR sheet: 2nd "Status" = Probation/Confirmed
+            }
+            if ($field === 'department' && $h === 'fos' && in_array('department', array_map([$this, 'key'], $headers), true)) {
+                $field = null;
+            }
+            if ($field && ! isset($taken[$field])) {
+                $columns[$col] = $field;
+                $taken[$field] = true;
+            }
+        }
+        return [$columns, $multi];
+    }
+
+    private function fieldFor(string $h): ?string
+    {
+        static $exact = [
+            'employee_code' => 'employee_code', 'emp_code' => 'employee_code', 'employee_id' => 'employee_code',
+            'name' => 'name', 'employee_name' => 'name', 'full_name' => 'name',
+            'status' => 'status', 'employee_status' => 'status', 'employment_status' => 'employment_status',
+            'role' => 'role', 'title' => 'title', 'gender' => 'gender',
+            'first_name' => 'first_name', 'middle_name' => 'middle_name', 'last_name' => 'last_name',
+            'reporting_manager' => 'reporting_manager', 'designation' => 'designation',
+            'department' => 'department', 'fos' => 'department', 'business_unit' => 'business_unit', 'entity' => 'entity',
+            'location_handled' => 'location_handled', 'work_location' => 'work_location',
+            'joining_date' => 'joining_date', 'date_of_joining' => 'joining_date', 'doj' => 'joining_date',
+            'confirm_date' => 'confirm_date', 'date_of_confirmation' => 'confirm_date', 'confirmation_date' => 'confirm_date',
+            'leaving_date' => 'leaving_date', 'lwd' => 'leaving_date', 'last_working_day' => 'leaving_date', 'date_of_leaving' => 'leaving_date',
+            'exit_status' => 'exit_status', 'status_of_exit' => 'exit_status',
+            'reason_for_leaving' => 'reason_for_leaving', 'reasons_for_leaving' => 'reason_for_leaving',
+            'fnf_status' => 'fnf_status', 'fnf_paid_status' => 'fnf_status',
+            'pf_status' => 'pf_status', 'pf_joining_date' => 'pf_joining_date',
+            'uan_number' => 'uan_number', 'uan_no' => 'uan_number', 'uan' => 'uan_number',
+            'work_off' => 'work_off', 'week_off' => 'work_off', 'weekly_off' => 'work_off',
+            'dob' => 'dob', 'date_of_birth' => 'dob', 'age' => 'age', 'birthday_month' => 'birthday_month',
+            'communication_address' => 'communication_address', 'permanent_address' => 'permanent_address', 'permament_address' => 'permanent_address',
+            'blood_group' => 'blood_group', 'languages_known' => 'languages_known', 'education_qualification' => 'education_qualification',
+            'marital_status' => 'marital_status', 'marriage_date' => 'marriage_date', 'spouse_name' => 'spouse_name',
+            'parents_contact' => 'parents_contact',
+            'emergency_contact_name' => 'emergency_contact_name', 'emergency_contact_relationship' => 'emergency_contact_relationship',
+            'emergency_contact_number' => 'emergency_contact_number',
+            'pan_no' => 'pan_no', 'aadhar_no' => 'aadhar_no',
+            'official_contact' => 'official_contact', 'personal_contact' => 'personal_contact',
+            'official_email' => 'official_email', 'personal_email' => 'personal_email',
+            'monthly_basic' => 'monthly_basic', 'monthly_hra' => 'monthly_hra', 'special_allowance' => 'special_allowance',
+            'conveyance_allowance' => 'conveyance_allowance', 'medical_reimbursement' => 'medical_reimbursement',
+            'professional_tax' => 'professional_tax', 'pf_employer' => 'pf_employer', 'pf_employee' => 'pf_employee',
+            'net_deductions' => 'net_deductions', 'net_salary' => 'net_salary',
+            'bank_name' => 'bank_name', 'bank' => 'bank_name', 'ifsc_code' => 'ifsc_code', 'ifsc' => 'ifsc_code',
+            'bank_account_number' => 'bank_account_number', 'account_number' => 'bank_account_number', 'account_no' => 'bank_account_number',
+            'bank_account_no' => 'bank_account_number', 'a_c_no' => 'bank_account_number', 'bank_a_c_no' => 'bank_account_number',
+            'bank_account_name' => 'bank_account_name', 'account_holder_name' => 'bank_account_name',
+            'bank_branch_name' => 'bank_branch_name', 'branch' => 'bank_branch_name', 'branch_name' => 'bank_branch_name',
+            'bank_account_type' => 'bank_account_type', 'account_type' => 'bank_account_type',
+            'offer_letter_sent' => 'offer_letter_sent', 'offer_shared' => 'offer_letter_sent',
+            'joining_letter_sent' => 'joining_letter_sent', 'appointment_shared' => 'joining_letter_sent',
+            'joining_letter_acknowledged' => 'joining_letter_acknowledged', 'acknowledgement_recieved' => 'joining_letter_acknowledged',
+            'acknowledgement_received' => 'joining_letter_acknowledged',
+        ];
+        if (isset($exact[$h])) return $exact[$h];
+
+        static $prefix = [
+            'full_name' => 'name', 'd_o_j' => 'joining_date', 'doj_' => 'joining_date', 'd_o_b' => 'dob', 'dob_' => 'dob',
+            'official_contact' => 'official_contact', 'personal_contact' => 'personal_contact',
+            'official_email' => 'official_email', 'personal_email' => 'personal_email',
+            'parents_cont' => 'parents_contact', 'emergency_name' => 'emergency_contact_name', 'emergency_cont' => 'emergency_contact_name',
+            'pan_card' => 'pan_no', 'pan_no' => 'pan_no', 'aadhar' => 'aadhar_no', 'aadhaar' => 'aadhar_no', 'adhar' => 'aadhar_no',
+            'reason' => 'reason_for_leaving', 'ifsc' => 'ifsc_code', 'uan_' => 'uan_number',
+        ];
+        foreach ($prefix as $p => $f) {
+            if (str_starts_with($h, $p)) return $f;
+        }
+        return null;
+    }
+
+    // ---------------------------------------------------------------- values
+
+    private function key($v): string
+    {
+        return trim(preg_replace('/[^a-z0-9]+/', '_', strtolower(trim((string) $v))), '_');
+    }
+
+    private function roleKey($v): string
+    {
+        return preg_replace('/[^a-z0-9]/', '', strtolower((string) $v));
+    }
+
+    /** Cell to trimmed text; numbers without ".0" (phones, Aadhaar); NA / - / blank => null. */
+    private function cell($v): ?string
+    {
+        if ($v === null) return null;
+        if (is_float($v) && floor($v) == $v && abs($v) < 1e15) $v = sprintf('%.0f', $v);
+        $v = trim(preg_replace('/[ \t]+/', ' ', (string) $v));
+        if ($v === '' || in_array(strtolower($v), ['na', 'n/a', '-', '--', 'nil', 'null', '#n/a', '#ref!', '#value!'], true)) return null;
+        return $v;
+    }
+
+    /** "Shaibaz Qureshi - Rejoinee", "Priya Shaik (Imtiyaz Shaik's Wife)" => the plain name. */
+    private function cleanName(?string $name): string
+    {
+        $name = preg_replace('/\([^)]*\)/', ' ', (string) $name);
+        $name = preg_replace('/[-–,]?\s*re-?joinee\b.*/i', ' ', $name);
+        return trim(preg_replace('/\s+/', ' ', $name), " -\t");
+    }
+
+    private function status(string $v): string
+    {
+        $s = strtolower($v);
+        if (str_contains($s, 'inactive')) return 'Inactive';
+        if (preg_match('/exit|left|resign|abscond|terminat|relieved/', $s)) return 'Exited';
+        if (str_contains($s, 'active')) return 'Active';
+        return ucfirst($v);
+    }
+
+    private function differs($old, $new, string $field): bool
+    {
+        if (in_array($field, self::DATES, true)) {
+            return ($old ? substr((string) (is_object($old) ? $old->format('Y-m-d') : $old), 0, 10) : null) !== ($new ?: null);
+        }
+        if (in_array($field, self::MONEY, true) || in_array($field, ['age', 'probation_period_days', 'pf_status'], true)) {
+            return (float) $old !== (float) $new || ($old === null) !== ($new === null);
+        }
+        return trim((string) $old) !== trim((string) $new);
+    }
+
+    private function show($v, string $field): string
+    {
+        if ($v === null || $v === '') return '—';
+        if (str_ends_with($field, '_id')) {
+            $class = ['department_id' => Department::class, 'designation_id' => Designation::class,
+                      'work_location_id' => Location::class, 'business_unit_id' => BusinessUnit::class][$field] ?? null;
+            return $class ? (optional($class::find($v))->name ?? (string) $v) : (string) $v;
+        }
+        if (in_array($field, self::DATES, true)) {
+            return date('j M Y', strtotime(is_object($v) ? $v->format('Y-m-d') : (string) $v));
+        }
+        if (in_array($field, self::MONEY, true)) {
+            return number_format((float) $v, 0);
+        }
+        return (string) $v;
+    }
+
+    private function parseDate($value)
+    {
+        if ($value === null || $value === '' || strtolower((string) $value) === 'na') return null;
+        try {
+            if (is_numeric($value)) {
+                if ($value < 2000 || $value > 80000) return null;   // not an Excel date
+                return \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject($value)->format('Y-m-d');
+            }
+            $value = trim((string) $value);
+            if (preg_match('#^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$#', $value, $m)) {   // Indian day-month-year
+                $y = strlen($m[3]) === 2 ? 2000 + (int) $m[3] : (int) $m[3];
+                return checkdate((int) $m[2], (int) $m[1], $y) ? sprintf('%04d-%02d-%02d', $y, $m[2], $m[1]) : null;
+            }
+            $t = strtotime($value);
+            if (! $t) return null;
+            $y = (int) date('Y', $t);
+            return ($y < 1940 || $y > 2100) ? null : date('Y-m-d', $t);
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    private function yesNo($value)
+    {
+        $value = strtolower(trim(preg_replace('/\s+/', ' ', (string) $value)));
+        return in_array($value, ['yes', '1', 'shared', 'done', 'received', 'recieved', 'signed'], true) ? 1 : 0;
+    }
+
+    private function splitEmergency($text)
+    {
+        $parts = array_values(array_filter(array_map('trim', preg_split('/\s+-\s+|\s*-\s*(?=\+?\d{6,})/', (string) $text)), 'strlen'));
+        if (count($parts) >= 3) return ['relation' => $parts[0], 'name' => $parts[1], 'number' => $parts[2]];
+        if (count($parts) === 2) return ['relation' => null, 'name' => $parts[0], 'number' => $parts[1]];
+        return ['relation' => null, 'name' => $parts[0] ?? null, 'number' => null];
+    }
+
+    private function pfStatus($value)
+    {
+        $value = strtolower(trim((string) $value));
+        return in_array($value, ['pf company', 'yes', 'done', 'pf done', 'active'], true) ? 1 : 0;
+    }
+
+    private function normalizeName($name)
+    {
+        $name = strtolower(trim(preg_replace('/\s+/', ' ', (string) $name)));
+        $parts = explode(' ', $name);
+        return count($parts) >= 2 ? $parts[0].' '.end($parts) : $name;
+    }
+
     /**
-     * Find a reporting manager who is already in RealtySuite: by employee code, full name,
+     * A reporting manager already in RealtySuite: by employee code, full name,
      * first + last name, or a first name that only one Active person has.
      */
     private function findManager(string $name, int $userId): ?int
@@ -289,90 +705,18 @@ class ImportUser implements ToCollection
         }));
     }
 
-    /** An existing web role by name, ignoring case, dots and spaces ("Sr. TL" = "Sr TL"). Never creates one. */
-    private function findRole(string $name): ?Role
-    {
-        $key = fn ($v) => preg_replace('/[^a-z0-9]/', '', strtolower((string) $v));
-        $want = $key($name);
-        if ($want === '') return null;
-        return Role::where('guard_name', 'web')->get()->first(fn ($r) => $key($r->name) === $want);
-    }
-
-    /** Find a master entry by name (any case) or add it; an empty cell gives null. */
+    /** A master entry by name (any case), or a new one. */
     private function master(string $class, $value)
     {
-        $value = $this->nullIfNA($value);
+        $value = $this->cell($value);
         if ($value === null) return null;
         return $class::whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($value)])->first()
             ?? $class::create(['name' => $value, 'created_by' => auth()->id() ?? 1]);
     }
 
-    private function parseDate($value)
-    {
-        if (!$value || strtolower($value) === 'na') return null;
-        try {
-            if (is_numeric($value)) {
-                return \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject($value)->format('Y-m-d');
-            }
-            return date('Y-m-d', strtotime($value));
-        } catch (\Exception $e) {
-            return null;
-        }
-    }
-
-    private function yesNo($value)
-    {
-        if (!$value) return 0;
-
-        // remove spaces, line breaks, tabs
-        $value = strtolower(trim(preg_replace('/\s+/', ' ', $value)));
-
-        if (in_array($value, ['yes','1','shared','done'])) return 1;
-
-        if (in_array($value, ['no','0','not recieved','not received','na','n/a','not applicable'])) return 0;
-
-        return 0;
-    }
-    private function splitEmergency($text)
-    {
-        $parts = array_map('trim', explode('-', (string) $text));
-        return [
-            'relation' => $parts[0] ?? null,
-            'name' => $parts[1] ?? null,
-            'number' => $parts[2] ?? null,
-        ];
-    }
-
-    private function nullIfNA($value)
-    {
-        if ($value === null) return null;
-        $value = trim($value);
-        if ($value === '' || strtolower($value) === 'na' || strtolower($value) === 'n/a') return null;
-        return $value;
-    }
-
-    private function pfStatus($value)
-    {
-        if (!$value) return 0;
-        $map = ['pf pending'=>0,'pf company'=>1,'yes'=>1,'done'=>1];
-        $value = strtolower(trim($value));
-        return $map[$value] ?? 0;
-    }
-
     public function getSuccessCount() { return $this->successCount; }
     public function getErrors() { return $this->errors; }
     public function getNewLogins() { return $this->newLogins; }
-
-    private function normalizeName($name)
-    {
-        $name = strtolower(trim(preg_replace('/\s+/', ' ', $name)));
-
-        $parts = explode(' ', $name);
-
-        if (count($parts) >= 2) {
-            return $parts[0] . ' ' . end($parts); // first + last
-        }
-
-        return $name;
-    }
+    public function getChanges() { return array_values($this->changes); }
+    public function getBackup() { return $this->backup; }
 }

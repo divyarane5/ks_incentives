@@ -1146,49 +1146,90 @@ class UserController extends Controller
     {
         return view('users.import'); // the blade above
     }
+    /**
+     * Employee Excel upload in two steps.
+     * 1) "Check file": the upload runs inside a transaction that is rolled back, and the page lists
+     *    who is new, what changes for people already here (old -> new) and the problems.
+     * 2) "Save these changes": the same file runs for real. The old values of every changed person are
+     *    written to storage/app/imports/ (not web-reachable, not in git) so they can be put back.
+     */
     public function importUser(Request $request)
     {
-        try {
-            $request->validate([
-                'file' => 'required|mimes:xlsx,xls|max:10240'
-            ]);
+        @set_time_limit(600);
+        @ini_set('memory_limit', '512M');
+        $dir = 'imports';
 
-            $file = $request->file('file');
-
-            if (!$file->isValid()) {
-                return redirect()->back()->with('error', 'Invalid file upload.');
+        if ($request->input('step') === 'confirm') {
+            $token = (string) $request->input('token');
+            $pending = session('import_pending');
+            if (! $pending || ! hash_equals($pending['token'], $token) || ! Storage::disk('local')->exists($pending['path'])) {
+                return redirect()->route('user.import.form')->with('error', 'That check has expired. Please upload the file again.');
             }
+            $apply = $request->boolean('apply_key_fields');
+            $import = new ImportUser(false, $apply);
+            try {
+                DB::beginTransaction();
+                Excel::import($import, Storage::disk('local')->path($pending['path']));
+                $backup = $import->getBackup();
+                if ($backup) {
+                    Storage::disk('local')->put($dir.'/before-upload-'.now()->format('Y-m-d-His').'-by-'.auth()->id().'.json',
+                        json_encode(['saved_at' => now()->toDateTimeString(), 'by' => auth()->id(), 'file' => $pending['name'], 'old_values' => $backup], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+                }
+                DB::commit();
+            } catch (\Throwable $e) {
+                DB::rollBack();
+                \Log::error('User import failed', ['error' => $e->getMessage()]);
+                return redirect()->route('user.import.form')->with('error', 'Import failed, nothing was saved: '.$e->getMessage());
+            }
+            Storage::disk('local')->delete($pending['path']);
+            session()->forget('import_pending');
+            app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
 
-            $import = new ImportUser();
-
-            \DB::beginTransaction();
-
-            Excel::import($import, $file);
-
-            \DB::commit();
-
-            $errors = $import->getErrors();
-            $successCount = $import->getSuccessCount();
-            $newLogins = $import->getNewLogins();
-            $message = "{$successCount} employees processed".($newLogins ? ', '.count($newLogins).' of them new' : '').'.';
-
-            return redirect()->back()
-                ->with('import_done', $message)
-                ->with('import_errors', $errors)
-                ->with('new_logins', $newLogins);
-
-        } catch (\Throwable $e) {
-
-            \DB::rollBack();
-
-            \Log::error('User Import Failed', [
-                'error' => $e->getMessage()
-            ]);
-
-            return redirect()->back()->with(
-                'error',
-                'Import failed: ' . $e->getMessage()
-            );
+            $changes = collect($import->getChanges());
+            $newCount = $changes->where('kind', 'new')->count();
+            $updCount = $changes->where('kind', 'updated')->count();
+            return redirect()->route('user.import.form')
+                ->with('import_done', "Saved: {$newCount} new, {$updCount} updated".($backup ? ' (old values kept on the server)' : '').'.')
+                ->with('import_errors', $import->getErrors())
+                ->with('new_logins', $import->getNewLogins());
         }
+
+        $request->validate(['file' => 'required|file|mimes:xlsx,xls|max:20480']);
+        $file = $request->file('file');
+        if (! $file->isValid()) {
+            return redirect()->back()->with('error', 'Invalid file upload.');
+        }
+
+        // Only one pending check per person: remove an older file.
+        if (($old = session('import_pending')) && Storage::disk('local')->exists($old['path'])) {
+            Storage::disk('local')->delete($old['path']);
+        }
+        $token = Str::random(40);
+        $path = $file->storeAs($dir, 'pending-'.$token.'.'.$file->getClientOriginalExtension(), 'local');
+
+        $import = new ImportUser(true, true);
+        $started = microtime(true);
+        try {
+            DB::beginTransaction();
+            Excel::import($import, Storage::disk('local')->path($path));
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            Storage::disk('local')->delete($path);
+            return redirect()->back()->with('error', 'Could not read the file: '.$e->getMessage());
+        }
+        DB::rollBack();   // a check only: nothing is saved
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+
+        session(['import_pending' => ['token' => $token, 'path' => $path, 'name' => $file->getClientOriginalName()]]);
+
+        return view('users.import', [
+            'preview' => [
+                'token' => $token,
+                'file' => $file->getClientOriginalName(),
+                'changes' => $import->getChanges(),
+                'errors' => $import->getErrors(),
+                'seconds' => round(microtime(true) - $started, 1),
+            ],
+        ]);
     }
 }
