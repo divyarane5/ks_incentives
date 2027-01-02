@@ -47,7 +47,7 @@
         <div class="kp-panel kp-temp-pw" style="border:2px solid var(--kp-gold);margin-bottom:14px">
             <div class="kp-panel-b">
                 <div style="font-weight:700;margin-bottom:6px"><i class="bx bx-key"></i> Starting password for {{ $tp['name'] }}</div>
-                <div style="font-size:.9rem;margin-bottom:8px">Sign in with <b>{{ $tp['login'] }}</b> and this password. It is shown only once: copy it now and send it to them. They must choose their own password after signing in.</div>
+                <div style="font-size:.9rem;margin-bottom:8px">Sign in with <b>{{ $tp['login'] }}</b> and this password. {{ $tp['password'] === \App\Support\AccountAccess::DEFAULT_PASSWORD ? 'Every new employee starts with it: send them their sign-in now, so nobody else uses it first.' : 'It is shown only once: copy it now and send it to them.' }} They must choose their own password after signing in.</div>
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
                     <code id="kpTempPw" style="font-size:1.2rem;padding:6px 10px;background:#f6f3e6;border-radius:6px">{{ $tp['password'] }}</code>
                     <button type="button" class="btn btn-sm btn-kp" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('kpTempPw').textContent).then(()=>{this.textContent='Copied'})"><i class="bx bx-copy"></i> Copy</button>

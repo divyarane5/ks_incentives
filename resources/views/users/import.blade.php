@@ -39,10 +39,15 @@
 
     @if($logins = session('new_logins'))
         <section class="kp-panel" style="border-color:var(--kp-gold)">
-            <div class="kp-panel-h"><h2><i class="bx bx-key"></i>Starting passwords for {{ count($logins) }} new {{ \Illuminate\Support\Str::plural('person', count($logins)) }}</h2>
+            <div class="kp-panel-h"><h2><i class="bx bx-key"></i>Sign-ins for {{ count($logins) }} new {{ \Illuminate\Support\Str::plural('person', count($logins)) }}</h2>
                 <button type="button" class="btn btn-sm btn-kp" id="dlLogins"><i class="bx bx-download"></i> Download list</button></div>
             <div class="kp-panel-b">
-                <div class="mb-2" style="font-size:.9rem">Shown only once. Download the list or send each person theirs now. They must choose their own password after signing in. People who were already in RealtySuite keep their current password.</div>
+                <?php $allDefault = collect($logins)->every(fn ($l) => $l['password'] === \App\Support\AccountAccess::DEFAULT_PASSWORD); ?>
+                @if($allDefault)
+                    <div class="mb-2" style="font-size:.9rem">New people sign in with their employee code and <b>{{ \App\Support\AccountAccess::DEFAULT_PASSWORD }}</b>. They must choose their own password the first time. Send each person their sign-in now (WhatsApp button), so nobody else uses it first. People who were already in RealtySuite keep their current password.</div>
+                @else
+                    <div class="mb-2" style="font-size:.9rem">Shown only once. Download the list or send each person theirs now. They must choose their own password after signing in. People who were already in RealtySuite keep their current password.</div>
+                @endif
                 <div style="overflow-x:auto">
                 <table class="table table-sm align-middle mb-0 kp-logins">
                     <thead><tr><th>Code</th><th>Name</th><th>Password</th><th></th></tr></thead>
@@ -84,7 +89,7 @@
                 @csrf
                 <div class="mb-3">
                     <input type="file" name="file" class="form-control" required accept=".xlsx,.xls">
-                    <div style="font-size:.82rem;color:var(--kp-muted);margin-top:4px">Rows are matched by employee code: existing people are updated (their password is not touched), new codes are added with a one-off starting password.</div>
+                    <div style="font-size:.82rem;color:var(--kp-muted);margin-top:4px">Rows are matched by employee code: existing people are updated (their password is not touched), new codes are added with the starting password Welcome@123 (changed at first sign-in).</div>
                 </div>
                 <button class="btn btn-primary"><i class="bx bx-upload"></i> Upload &amp; import</button>
             </form>

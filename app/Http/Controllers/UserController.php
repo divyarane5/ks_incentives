@@ -256,7 +256,7 @@ class UserController extends Controller
             return redirect()->back()->withErrors($errors)->withInput();
         }
         $request->validate(self::uploadRules(), self::uploadMessages());
-        $tempPassword = \App\Support\AccountAccess::temporaryPassword();
+        $tempPassword = \App\Support\AccountAccess::newEmployeePassword();
 
         $newUser = DB::transaction(function() use ($request, $tempPassword) {
 

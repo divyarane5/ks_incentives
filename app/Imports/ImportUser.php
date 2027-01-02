@@ -165,9 +165,9 @@ class ImportUser implements ToCollection
                     $user = User::create($data);
                 }
 
-                // New people get a one-off starting password; people already here keep theirs.
+                // New people start on Welcome@123 (must change it at first sign-in); people already here keep theirs.
                 if ($user->wasRecentlyCreated || ! $user->password) {
-                    $temp = \App\Support\AccountAccess::temporaryPassword();
+                    $temp = \App\Support\AccountAccess::newEmployeePassword();
                     $user->password = Hash::make($temp);
                     if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'must_change_password')) {
                         $user->must_change_password = true;
