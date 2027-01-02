@@ -34,20 +34,35 @@
                             <div class="bd">
                                 <div class="t">{{ $l->subject ?: ucfirst($l->type).' letter' }}</div>
                                 <div class="m"><a href="{{ route('users.show', $l->user_id) }}">{{ $l->user?->name }}</a> · {{ $l->letter_date->format('d M Y') }} · {{ $l->reference }}</div>
-                                <div class="m">Issued by {{ $l->issuer?->name ?? '—' }}@if($l->signed_pdf) · <span class="text-success">Signed</span>@endif @if($l->emailed_at) · Emailed {{ $l->emailed_at->format('d M') }}@endif</div>
+                                <div class="m">Issued by {{ $l->issuer?->name ?? '—' }}@if($l->signed_pdf) · <span class="text-success">Signed</span>@endif</div>
+                                <div class="m ltr-receipt">
+                                    @if($l->acknowledged_at)
+                                        <span class="hr-status approved" title="{{ $l->acknowledged_via === 'app' ? 'In RealtySuite' : 'From the email link' }}"><i class="bx bx-check-double"></i> Acknowledged {{ $l->acknowledged_at->format('d M, h:i A') }}</span>
+                                    @elseif($l->opened_at)
+                                        <span class="hr-status pending"><i class="bx bx-show"></i> Opened {{ $l->opened_at->format('d M, h:i A') }}</span>
+                                    @elseif($l->emailed_at)
+                                        <span class="hr-status pending"><i class="bx bx-mail-send"></i> Emailed {{ $l->emailed_at->format('d M, h:i A') }}</span>
+                                    @else
+                                        <span class="hr-status cancelled">Not emailed yet</span>
+                                    @endif
+                                    @if($l->emailed_at && ($l->opened_at || $l->acknowledged_at)) <span class="text-muted">· emailed {{ $l->emailed_at->format('d M') }}</span>@endif
+                                </div>
                             </div>
                             <div class="r d-flex gap-1 flex-wrap justify-content-end">
                                 <a class="btn btn-sm btn-outline-primary" target="_blank" href="{{ route('letters.pdf', $l) }}">PDF</a>
                                 <a class="btn btn-sm btn-outline-secondary" href="{{ route('letters.edit', $l) }}" title="Edit this letter"><i class="bx bx-edit"></i></a>
+                                @if(config('letters.dsc'))
                                 <button type="button" class="btn btn-sm {{ $l->signed_pdf ? 'btn-success' : 'btn-outline-secondary' }}" data-bs-toggle="collapse" data-bs-target="#signed{{ $l->id }}" title="Signed with the USB token (DSC)">
                                     <i class="bx {{ $l->signed_pdf ? 'bx-check-shield' : 'bx-shield' }}"></i>
                                 </button>
+                                @endif
                                 <form method="POST" action="{{ route('letters.email', $l) }}" onsubmit="return confirm('Email this letter{{ $l->signed_pdf ? ' (signed copy)' : '' }} to {{ e(addslashes($l->user?->name)) }} at {{ e(addslashes($l->user?->official_email ?: ($l->user?->personal_email ?: $l->user?->email))) }}?')">@csrf
                                     <button class="btn btn-sm {{ $l->emailed_at ? 'btn-outline-success' : 'btn-outline-primary' }}" title="{{ $l->emailed_at ? 'Emailed '.$l->emailed_at->format('d M, h:i A').' to '.$l->emailed_to : 'Email to the employee' }}"><i class="bx {{ $l->emailed_at ? 'bx-mail-send' : 'bx-envelope' }}"></i></button>
                                 </form>
                                 <form method="POST" action="{{ route('letters.destroy', $l) }}" onsubmit="return confirm('Remove this letter? The person will no longer see it.')">@csrf @method('DELETE')<button class="btn btn-sm btn-outline-danger"><i class="bx bx-trash"></i></button></form>
                             </div>
                         </li></ul>
+                        @if(config('letters.dsc'))
                         <div class="collapse" id="signed{{ $l->id }}">
                             <div class="hr-signed">
                                 @if($l->signed_pdf)
@@ -66,6 +81,7 @@
                                 @endif
                             </div>
                         </div>
+                        @endif
                     @empty
                         <div class="kp-empty">No letters issued yet.</div>
                     @endforelse
@@ -74,6 +90,7 @@
             </div>
         </div>
         <div class="col-12 col-lg-5">
+            @if(config('letters.dsc'))
             <div class="kp-panel">
                 <div class="kp-panel-h"><h2><i class="bx bx-shield-quarter"></i>Signing with the DSC token</h2></div>
                 <div class="kp-panel-b" style="font-size:.85rem">
@@ -85,10 +102,22 @@
                     </ol>
                 </div>
             </div>
+            @else
             <div class="kp-panel">
-                <div class="kp-panel-h"><h2><i class="bx bx-pen"></i>Signature image</h2><a href="{{ route('letters.signatory.edit') }}" class="btn btn-sm btn-outline-primary">Add</a></div>
+                <div class="kp-panel-h"><h2><i class="bx bx-list-check"></i>How it works</h2></div>
+                <div class="kp-panel-b" style="font-size:.85rem">
+                    <ol class="mb-0 ps-3">
+                        <li>Issue the letter. The HR signature is printed on it.</li>
+                        <li>Press <i class="bx bx-envelope"></i> to email it to the person's official email.</li>
+                        <li>They open the link in the email and press Acknowledge. The letter here then shows Acknowledged.</li>
+                    </ol>
+                </div>
+            </div>
+            @endif
+            <div class="kp-panel">
+                <div class="kp-panel-h"><h2><i class="bx bx-pen"></i>HR signature</h2><a href="{{ route('letters.signatory.edit') }}" class="btn btn-sm btn-outline-primary">Add</a></div>
                 <div class="kp-panel-b">
-                    <div class="small text-muted mb-2">Optional. Upload the HR or director signature (and stamp) once, and letters can be issued already signed, without the token.</div>
+                    <div class="small text-muted mb-2">Upload the HR signature (and stamp) once. Every letter you issue is printed with it.</div>
                     @forelse($signatories as $s)
                         <ul class="kp-list"><li>
                             <div class="hr-sig-thumb">

@@ -102,7 +102,14 @@ class HrDashboardController extends Controller
                 'month' => IssuedLetter::whereBetween('letter_date', [$mStart, $mEnd])->count(),
                 'recent' => IssuedLetter::with('user')->latest('letter_date')->latest('id')->limit(5)->get(),
                 'signature' => $has('letter_signatories') && \App\Models\LetterSignatory::where('active', true)->exists(),
+                'receipts' => IssuedLetter::tracksReceipts(),
             ];
+            if ($letters['receipts']) {
+                $letters['acked'] = IssuedLetter::with('user')->whereNotNull('acknowledged_at')->latest('acknowledged_at')->limit(5)->get();
+                $waiting = IssuedLetter::with('user')->whereNotNull('emailed_at')->whereNull('acknowledged_at')->oldest('emailed_at');
+                $letters['waiting_count'] = (clone $waiting)->count();
+                $letters['waiting'] = $waiting->limit(5)->get();
+            }
         }
 
         // Joinings, exits and pending letters for a chosen period (default: this financial year)
