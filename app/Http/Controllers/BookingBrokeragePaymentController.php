@@ -198,7 +198,7 @@ class BookingBrokeragePaymentController extends Controller
             })
 
             ->addColumn('invoice_amount_format', function($row){
-                return number_format($row->invoice_amount,2);
+                return ($row->isCreditNote() ? '−' : '') . number_format($row->invoice_amount,2);
             })
 
             ->addColumn('received_amount_format', function($row){
@@ -213,17 +213,7 @@ class BookingBrokeragePaymentController extends Controller
             })
             ->addColumn('outstanding_amount_format', function($row){
 
-                $outstanding =
-                    $row->invoice_amount
-                    -
-                    $row->bank_received_amount
-                    -
-                    $row->tds_amount;
-
-                return number_format(
-                    max(0,$outstanding),
-                    2
-                );
+                return number_format($row->outstanding(), 2);
 
             })
             ->addColumn('remarks_text', function($row){
@@ -232,6 +222,10 @@ class BookingBrokeragePaymentController extends Controller
 
             })
             ->addColumn('status_badge', function ($row) {
+
+                if ($row->isCreditNote()) {
+                    return '<span class="badge bg-secondary">Credit note</span>';
+                }
 
                 switch ($row->status) {
 
@@ -249,6 +243,10 @@ class BookingBrokeragePaymentController extends Controller
                 }
             })
             ->addColumn('invoice_age', function ($row) {
+
+                if ($row->isCreditNote()) {
+                    return '-';
+                }
 
                 if ($row->status == 'received') {
 
@@ -429,15 +427,20 @@ class BookingBrokeragePaymentController extends Controller
         ){
             return back()->withInput()->with('error','Not saved: enter the invoice %, amount or a receipt.');
         }
-        $totalInvoicePercent = BookingBrokeragePayment::where('booking_id',$request->booking_id)
-                ->sum('invoice_percent');
+        $totalInvoicePercent = (float) BookingBrokeragePayment::where('booking_id',$request->booking_id)
+                ->selectRaw(BookingBrokeragePayment::signedSum('invoice_percent') . ' AS s')->value('s');
 
         $booking = Booking::findOrFail($request->booking_id);
         $this->authorizeBookingAccess($booking);
 
         $newPercent = (float) ($request->invoice_percent ?? 0);
+        $isCredit = $request->invoice_type === 'credit_note';
+        if ($isCredit && round($newPercent, 2) > round($totalInvoicePercent, 2) + 0.001) {
+            return back()->withInput()->with('error', 'Not saved: the credit note is more than what is invoiced on booking #'
+                . $booking->id . ' (' . round($totalInvoicePercent, 2) . '% invoiced).');
+        }
 
-        if (round($totalInvoicePercent + $newPercent, 2) > round((float) $booking->total_brokerage_percent, 2) + 0.001) {
+        if (! $isCredit && round($totalInvoicePercent + $newPercent, 2) > round((float) $booking->total_brokerage_percent, 2) + 0.001) {
             return back()->withInput()->with('error', 'Not saved: invoice % is more than what is left to invoice on booking #'
                 . $booking->id . ' (' . max(0, round($booking->total_brokerage_percent - $totalInvoicePercent, 2)) . '% left of '
                 . (float) $booking->total_brokerage_percent . '%).');
@@ -488,7 +491,13 @@ class BookingBrokeragePaymentController extends Controller
 
         $settledAmount = $actualReceipt + $tdsAmount;
 
-        if ($settledAmount <= 0) {
+        if ($payment->invoice_type === 'credit_note') {
+
+            // Nothing to collect on a credit note
+            $payment->status = 'received';
+
+        }
+        elseif ($settledAmount <= 0) {
 
             $payment->status = 'invoice_raised';
 
@@ -584,16 +593,21 @@ class BookingBrokeragePaymentController extends Controller
         $booking = Booking::withTrashed()->findOrFail($payment->booking_id);
         $this->authorizeBookingAccess($booking);
 
-        $usedPercent = BookingBrokeragePayment::where(
+        $usedPercent = (float) BookingBrokeragePayment::where(
                 'booking_id',
                 $payment->booking_id
             )
             ->where('id', '!=', $payment->id)
-            ->sum('invoice_percent');
+            ->selectRaw(BookingBrokeragePayment::signedSum('invoice_percent') . ' AS s')->value('s');
 
         $newPercent = (float) ($request->exists('invoice_percent') ? ($request->invoice_percent ?? 0) : $payment->invoice_percent);
+        $isCredit = ($request->input('invoice_type', $payment->invoice_type)) === 'credit_note';
+        if ($isCredit && round($newPercent, 2) > round($usedPercent, 2) + 0.001) {
+            return back()->withInput()->with('error', 'Not saved: the credit note is more than what is invoiced on booking #'
+                . $booking->id . ' (' . round($usedPercent, 2) . '% invoiced on the other rows).');
+        }
 
-        if (round($usedPercent + $newPercent, 2) > round((float) $booking->total_brokerage_percent, 2) + 0.001) {
+        if (! $isCredit && round($usedPercent + $newPercent, 2) > round((float) $booking->total_brokerage_percent, 2) + 0.001) {
             return back()->withInput()->with(
                 'error',
                 'Not saved: invoice % is more than what is left to invoice on booking #' . $booking->id
@@ -637,7 +651,13 @@ class BookingBrokeragePaymentController extends Controller
 
         $settledAmount = $actualReceipt + $tdsAmount;
 
-        if ($settledAmount <= 0) {
+        if ($payment->invoice_type === 'credit_note') {
+
+            // Nothing to collect on a credit note
+            $payment->status = 'received';
+
+        }
+        elseif ($settledAmount <= 0) {
 
             $payment->status = 'invoice_raised';
 
@@ -692,7 +712,8 @@ class BookingBrokeragePaymentController extends Controller
         $this->applyPaymentFilters($query, $request);
         $this->applyPaymentSearch($query, $request->input('search'));
 
-        $invoice = $query->sum('invoice_amount');
+        // Credit notes take their amount off what was invoiced
+        $invoice = (float) (clone $query)->selectRaw(BookingBrokeragePayment::signedSum('invoice_amount') . ' AS s')->value('s');
 
         $received = $query->sum('bank_received_amount');
 
@@ -740,7 +761,7 @@ class BookingBrokeragePaymentController extends Controller
             'status',
             '!=',
             'received'
-        );
+        )->where('invoice_type', '!=', 'credit_note');
         $this->applyPaymentFilters($agingQuery, $request);
         $this->applyPaymentSearch($agingQuery, $request->input('search'));
         $payments = $agingQuery->get();

@@ -432,7 +432,7 @@
 
         @php
 
-            $totalInvoice = $booking->brokeragePayments->sum('invoice_amount');
+            $totalInvoice = $booking->brokeragePayments->sum(fn ($p) => $p->sign() * (float) $p->invoice_amount);
 
             $totalReceived = $booking->brokeragePayments->sum('bank_received_amount');
 
@@ -471,7 +471,7 @@
                         </td>
 
                         <td>
-                            ₹ {{ number_format($payment->invoice_amount ?? 0,2) }}
+                            {{ $payment->isCreditNote() ? '− ' : '' }}₹ {{ number_format($payment->invoice_amount ?? 0,2) }}
                         </td>
 
                         <td>

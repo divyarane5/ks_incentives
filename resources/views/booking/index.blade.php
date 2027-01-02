@@ -803,7 +803,7 @@
         // First visit in this browser tab: open on the current financial
         // year. Picking "All years" is remembered like any other filter.
         if (!Object.prototype.hasOwnProperty.call(saved, 'financialYearFilter')) {
-            $('#financialYearFilter').val("{{ ($financialYears ?? [])[0] ?? '' }}");
+            $('#financialYearFilter').val("{{ $defaultFy ?? '' }}");
         }
     })();
 
@@ -1252,10 +1252,14 @@
 
                     data.forEach(function (p) {
 
-                        totalPercent += parseFloat(p.invoice_percent || 0);
+                        // A credit note takes back part of what was invoiced: it counts as minus
+                        let isCredit = p.invoice_type === 'credit_note';
+                        let sign = isCredit ? -1 : 1;
 
-                        let invoice = Number(p.invoice_amount || 0);
-                        let gst = Number(p.total_gst_amount || 0);
+                        totalPercent += sign * parseFloat(p.invoice_percent || 0);
+
+                        let invoice = sign * Number(p.invoice_amount || 0);
+                        let gst = sign * Number(p.total_gst_amount || 0);
                         let grand = invoice + gst;
 
                         let actualReceipt = Number(p.actual_receipt_amount || 0);
@@ -1263,7 +1267,7 @@
                         let tds = Number(p.tds_amount || 0);
 
                         // Pending after considering TDS deducted by client
-                        let pending = grand - (actualReceipt + tds);
+                        let pending = isCredit ? 0 : grand - (actualReceipt + tds);
 
                         if (pending < 0) {
                             pending = 0;
@@ -1277,13 +1281,17 @@
                         totalPending += pending;
                         totalTds += tds;
 
-                        totalInvoiceUsed += parseFloat(
+                        totalInvoiceUsed += sign * parseFloat(
                             p.invoice_percent || 0
                         );
 
                         let badge = '';
 
-                        switch (p.status) {
+                        switch (isCredit ? 'credit_note' : p.status) {
+
+                            case 'credit_note':
+                                badge = '<span class="badge bg-secondary">Credit note</span>';
+                                break;
 
                             case 'received':
                                 badge = '<span class="badge bg-success">Received</span>';
@@ -1766,6 +1774,9 @@
 
     let remainingAllowed =
         totalBrokeragePercent - totalInvoiceUsed;
+    if ($('#addPaymentModal select[name="invoice_type"]').val() === 'credit_note') {
+        remainingAllowed = totalInvoiceUsed; // a credit note can take back at most what is invoiced
+    }
 
 
     if (percent > remainingAllowed) {

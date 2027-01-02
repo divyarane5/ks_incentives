@@ -54,7 +54,7 @@ class BrokeragePaymentsSummarySheet implements FromArray, WithHeadings, WithTitl
             $label,
             $rows->count(),
             $rows->pluck('booking_id')->unique()->count(),
-            $rows->sum(fn ($p) => (float) $p->invoice_amount),
+            $rows->sum(fn ($p) => $p->sign() * (float) $p->invoice_amount),
             $rows->sum(fn ($p) => (float) $p->bank_received_amount),
             $rows->sum(fn ($p) => (float) $p->tds_amount),
             $rows->sum(fn ($p) => BrokeragePaymentsExport::outstanding($p)),

@@ -51,6 +51,6 @@ class BrokeragePaymentsExport implements Export, WithMultipleSheets
 
     public static function outstanding($p): float
     {
-        return max(0, (float) $p->invoice_amount - (float) $p->bank_received_amount - (float) $p->tds_amount);
+        return $p->outstanding();
     }
 }
