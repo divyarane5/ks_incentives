@@ -48,7 +48,8 @@ class UserController extends Controller
                 'status',
                 'employment_status',
                 'business_unit_id',
-                'reporting_manager_id'
+                'reporting_manager_id',
+                'joined_recent'
             ]));
 
             $users = $this->userRepository->getUsers($filters);
