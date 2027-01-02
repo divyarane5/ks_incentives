@@ -77,6 +77,8 @@ class ImportUser implements ToCollection
     /** Managers not found: key => [raw, codes[], suggestions[]]. */
     private array $missingManagers = [];
     private ?Collection $people = null;
+    /** Active people whose manager (after this upload) is not Active. */
+    private array $inactiveManagers = [];
 
     private int $successCount = 0;
     private array $errors = [];
@@ -240,7 +242,8 @@ class ImportUser implements ToCollection
         $data = [];
         foreach (self::TEXT as $f) {
             if ($has($f)) {
-                $data[$f] = $f === 'name' ? $this->cleanName($rec[$f]) : $rec[$f];
+                $data[$f] = in_array($f, ['name', 'first_name', 'middle_name', 'last_name'], true) ? $this->cleanName($rec[$f]) : $rec[$f];
+                if ($data[$f] === '') unset($data[$f]);
             }
         }
         foreach (['official_email', 'personal_email'] as $f) {
@@ -346,6 +349,10 @@ class ImportUser implements ToCollection
             $this->changes[$code] = ['code' => $code, 'name' => $user->name, 'kind' => 'new', 'status' => $user->status,
                 'designation' => optional(Designation::find($user->designation_id))->name, 'joining' => $user->joining_date, 'fields' => [], 'notes' => $notes];
         } else {
+            // HR's sheet calls everyone who left "Inactive": that never reopens a closed exit.
+            if (($data['status'] ?? null) === 'Inactive' && strcasecmp((string) $user->status, 'Exited') === 0) {
+                unset($data['status']);
+            }
             $selfEdited = \App\Http\Requests\UserProfileRequest::SELF_FIELDS;
             $held = [];
             foreach ($data as $f => $v) {
@@ -400,7 +407,9 @@ class ImportUser implements ToCollection
         // Role: only roles that already exist; Admin / Superadmin are never given by an upload.
         if ($has('role')) {
             $roleName = trim(preg_replace('/\s+/', ' ', $rec['role']));
-            $role = $this->rolesByKey[$this->roleKey($roleName)] ?? null;
+            // Sheet role names that mean an app role (user, 2027-01-02: Sourcing - Mandate people get FOS).
+            $alias = ['sourcingmandate' => 'fos'][$this->roleKey($roleName)] ?? $this->roleKey($roleName);
+            $role = $this->rolesByKey[$alias] ?? null;
             if (! $role) {
                 $this->errors[] = "{$who}: role \"{$roleName}\" doesn't exist in RealtySuite; role not set. Pick one on their profile.";
             } elseif (in_array($this->roleKey($role->name), ['admin', 'superadmin'], true)) {
@@ -451,7 +460,12 @@ class ImportUser implements ToCollection
                 continue;
             }
             $user = User::find($map['user_id']);
-            if (! $user || (int) $user->reporting_manager_id === (int) $managerId) {
+            if (! $user) continue;
+            $mgr = User::find($managerId);
+            if (strcasecmp((string) $user->status, 'Active') === 0 && $mgr && strcasecmp((string) $mgr->status, 'Active') !== 0) {
+                $this->inactiveManagers[] = ['code' => $map['code'], 'name' => $user->name, 'manager' => trim($mgr->employee_code.' · '.$mgr->name), 'manager_status' => $mgr->status];
+            }
+            if ((int) $user->reporting_manager_id === (int) $managerId) {
                 continue;
             }
             $oldName = $user->reporting_manager_id ? optional(User::find($user->reporting_manager_id))->name : null;
@@ -664,12 +678,18 @@ class ImportUser implements ToCollection
         return $v;
     }
 
-    /** "Shaibaz Qureshi - Rejoinee", "Priya Shaik (Imtiyaz Shaik's Wife)" => the plain name. */
+    /**
+     * The plain name, without HR's notes: "Sagar More - FnF Done", "Faizan Solkar - Absconding", "Ravi -unpaid",
+     * "Priya Shaik (Imtiyaz Shaik's Wife)", "Ms. Jetakshi Parakhiya" => "Sagar More", ..., "Jetakshi Parakhiya".
+     * A hyphen inside a word (e.g. "Al-Hassan") is kept.
+     */
     private function cleanName(?string $name): string
     {
-        $name = preg_replace('/\([^)]*\)/', ' ', (string) $name);
-        $name = preg_replace('/[-–,]?\s*re-?joinee\b.*/i', ' ', $name);
-        return trim(preg_replace('/\s+/', ' ', $name), " -\t");
+        $name = preg_replace('/\([^)]*\)?/', ' ', (string) $name);
+        $name = preg_replace('/(\s+[-–—]|[-–—]\s+|\s*[-–—]{2,}).*$/u', '', $name);
+        $name = preg_replace('/\bre-?joine[er]\b.*$/i', '', $name);
+        $name = preg_replace('/^\s*(mr|mrs|ms|miss|dr)\.?\s+/i', '', $name);
+        return trim(preg_replace('/\s+/', ' ', $name), " -–—.,\t");
     }
 
     private function status(string $v): string
@@ -814,4 +834,5 @@ class ImportUser implements ToCollection
     public function getChanges() { return array_values($this->changes); }
     public function getBackup() { return $this->backup; }
     public function getMissingManagers() { return array_values($this->missingManagers); }
+    public function getInactiveManagers() { return $this->inactiveManagers; }
 }

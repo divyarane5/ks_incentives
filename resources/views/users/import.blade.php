@@ -90,10 +90,15 @@
             $same = $pc->where('kind', 'unchanged');
             $keyCount = $upd->filter(fn ($c) => collect($c['fields'])->contains(fn ($f) => $f[2]))->count();
             $groups = \App\Imports\ImportUser::KEY_GROUPS;
-            $groupCounts = [];
+            $groupCounts = []; $groupFill = [];
             foreach ($groups as $g => $def) {
-                $groupCounts[$g] = $upd->filter(fn ($c) => collect($c['fields'])->contains(fn ($f, $k) => $f[2] === $g && $k !== 'probation_period_days'))->count();
+                $inG = $upd->filter(fn ($c) => collect($c['fields'])->contains(fn ($f, $k) => $f[2] === $g && $k !== 'probation_period_days'));
+                $groupCounts[$g] = $inG->count();
+                // people where every change in this group only fills a blank
+                $groupFill[$g] = $inG->filter(fn ($c) => collect($c['fields'])->filter(fn ($f, $k) => $f[2] === $g && $k !== 'probation_period_days')->every(fn ($f) => $f[0] === '—'))->count();
             }
+            $statusPairs = $upd->map(fn ($c) => isset($c['fields']['status']) ? $c['fields']['status'][0].' → '.$c['fields']['status'][1] : null)->filter()->countBy()->sortDesc();
+            $inactiveMgrs = $preview['inactive_managers'] ?? [];
             $missing = $preview['missing_managers'] ?? [];
             $label = fn ($f) => [
                 'name' => 'Name', 'title' => 'Title', 'first_name' => 'First name', 'middle_name' => 'Middle name', 'last_name' => 'Last name',
@@ -132,6 +137,7 @@
             .ip-mgr .m { font-size: .75rem; color: var(--kp-muted); }
             @media (max-width: 575px) { .ip-mgr { grid-template-columns: 1fr; } }
             .ip-groups td { padding: 8px 14px; }
+            .ip-sub { font-size: .74rem; color: var(--kp-muted); white-space: normal; }
             .ip-sticky { position: sticky; bottom: 0; background: #fff; border-top: 1px solid var(--kp-line); padding: 12px 14px; border-radius: 0 0 12px 12px; }
         </style>
 
@@ -158,7 +164,10 @@
                         <tr>
                             <td style="width:36px"><input type="checkbox" class="form-check-input" name="apply_keys[]" value="{{ $g }}" id="ak-{{ $g }}" checked></td>
                             <td><label for="ak-{{ $g }}" style="font-weight:600">{{ $def['label'] }}</label></td>
-                            <td class="text-end" style="white-space:nowrap">{{ $groupCounts[$g] }} {{ \Illuminate\Support\Str::plural('person', $groupCounts[$g]) }}</td>
+                            <td class="text-end" style="white-space:nowrap">{{ $groupCounts[$g] }} {{ \Illuminate\Support\Str::plural('person', $groupCounts[$g]) }}
+                                @if($groupCounts[$g])<div class="ip-sub">{{ $groupFill[$g] }} fill a blank · {{ $groupCounts[$g] - $groupFill[$g] }} replace a value</div>@endif
+                                @if($g === 'status' && $statusPairs->count())<div class="ip-sub">@foreach($statusPairs as $pair => $n){{ $pair }}: {{ $n }}@if(! $loop->last) · @endif @endforeach</div>@endif
+                            </td>
                             <td class="text-end" style="width:70px">@if($groupCounts[$g])<button type="button" class="btn btn-sm btn-kp-ghost ip-show" data-g="{{ $g }}">Show</button>@endif</td>
                         </tr>
                     @endforeach
@@ -184,6 +193,13 @@
                     </div>
                 @endforeach
             </section>
+        @endif
+
+        @if($inactiveMgrs)
+            <div class="kp-note warn"><i class="bx bx-user-x"></i>
+                <div><b>{{ count($inactiveMgrs) }} Active {{ \Illuminate\Support\Str::plural('person', count($inactiveMgrs)) }} would report to someone who has left.</b> Decide their current manager and set it on KeyHR &gt; Manager history after saving.
+                <ul>@foreach($inactiveMgrs as $im)<li>{{ $im['code'] }} {{ $im['name'] }} → {{ $im['manager'] }} ({{ $im['manager_status'] }})</li>@endforeach</ul></div>
+            </div>
         @endif
 
         <?php $otherErrors = array_values(array_filter($preview['errors'], fn ($e) => ! str_starts_with($e, 'Reporting manager "'))); ?>
