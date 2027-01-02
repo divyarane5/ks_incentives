@@ -508,7 +508,7 @@
         {{-- HISTORY --}}
         <div class="tab-pane fade" id="history">
             <div class="kp-panel">
-                <div class="kp-panel-h"><h2><i class="bx bx-git-branch"></i>Reporting managers</h2></div>
+                <div class="kp-panel-h"><h2><i class="bx bx-git-branch"></i>Reporting managers</h2>@if($canEdit)<a class="btn btn-sm btn-outline-primary" href="{{ route('manager-history.edit', $user->id) }}"><i class="bx bx-edit"></i> Edit history</a>@endif</div>
                 <div class="kp-panel-b" style="padding-top:12px">
                     @if($user->reportingManagerHistories->count())
                         <ul class="kp-timeline">
@@ -528,7 +528,7 @@
                         </ul>
                         @php($first = $user->reportingManagerHistories->last())
                         @if($first && $user->joining_date && $first->effective_from?->gt(\Carbon\Carbon::parse($user->joining_date)))
-                            <div class="kp-empty pt-0">Before {{ $first->effective_from->format('d M Y') }}: not recorded.</div>
+                            <div class="kp-empty pt-0">Before {{ $first->effective_from->format('d M Y') }}: not recorded.@if($canEdit) <a href="{{ route('manager-history.edit', $user->id) }}">Fill it in</a>@endif</div>
                         @endif
                     @else
                         <div class="kp-empty">No manager recorded yet.</div>

@@ -92,6 +92,9 @@
         <li class="menu-item {{ Request::is('hr/checklists*') ? 'active' : '' }}">
             <a href="{{ route('checklists.index') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-list-check"></i><div>Joining &amp; exit checklists</div></a>
         </li>
+        <li class="menu-item {{ Request::is('hr/manager-history*') ? 'active' : '' }}">
+            <a href="{{ route('manager-history.index') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-git-branch"></i><div>Manager history</div></a>
+        </li>
         <li class="menu-item {{ Request::is('hr/celebrations*') ? 'active' : '' }}">
             <a href="{{ route('celebrations.index') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-cake"></i><div>Celebrations</div></a>
         </li>

@@ -8,6 +8,7 @@
 
 use App\Http\Controllers\Hr\CelebrationController;
 use App\Http\Controllers\Hr\ChecklistController;
+use App\Http\Controllers\Hr\ManagerHistoryController;
 use App\Http\Controllers\Hr\HrDashboardController;
 use App\Http\Controllers\Hr\LeaveController;
 use App\Http\Controllers\Hr\MeController;
@@ -69,6 +70,12 @@ Route::middleware('auth')->group(function () {
         Route::post('checklists/user/{user}/task', [ChecklistController::class, 'addTask'])->name('checklists.task.add');
         Route::delete('checklists/task/{task}', [ChecklistController::class, 'deleteTask'])->name('checklists.task.delete');
         Route::post('checklist-items/{item?}', [ChecklistController::class, 'saveItem'])->name('checklists.item.save');
+
+        Route::get('manager-history', [ManagerHistoryController::class, 'index'])->name('manager-history.index');
+        Route::get('manager-history/export', [ManagerHistoryController::class, 'export'])->name('manager-history.export');
+        Route::post('manager-history/import', [ManagerHistoryController::class, 'import'])->name('manager-history.import');
+        Route::get('manager-history/{user}', [ManagerHistoryController::class, 'edit'])->name('manager-history.edit');
+        Route::post('manager-history/{user}', [ManagerHistoryController::class, 'update'])->name('manager-history.update');
 
         Route::get('celebrations', [CelebrationController::class, 'index'])->name('celebrations.index');
         Route::get('celebrations/make', [CelebrationController::class, 'make'])->name('celebrations.make');
