@@ -173,7 +173,7 @@ class BookingController extends Controller
                 })
 
                 ->addColumn('site_increment_percent', function ($row) {
-                    $increment = ($row->site_ladder_percent ?? 0) - ($row->base_brokerage_percent ?? 0);
+                    $increment = $row->site_ladder_percent ?? 0; // stored as the increment over base
                     return number_format($increment, 2) . '%';
                 })
 
@@ -198,7 +198,7 @@ class BookingController extends Controller
                         AOP: ".number_format($aop,2)." %
                     ";
 
-                    return '<span data-bs-toggle="tooltip" title="'.$tooltip.'">
+                    return '<span data-bs-toggle="tooltip" data-bs-html="true" title="'.e($tooltip).'">
                                 '.number_format($total,2).' %
                             </span>';
                 })
@@ -226,42 +226,33 @@ class BookingController extends Controller
                 //     )->name ?? '-';
                 // })
                 ->addColumn('team_hierarchy', function ($row) {
+                    // The team saved on the booking (at the time of booking); else today's reporting line.
+                    $fos = $row->user;
+                    $saved = $row->tl_user_id || $row->sr_tl_user_id || $row->ch_user_id;
+                    $tl = $saved ? $row->teamLeader : optional($fos)->reportingManager;
+                    $srTl = $saved ? $row->seniorTeamLeader : optional(optional($fos)->reportingManager)->reportingManager;
+                    $ch = $saved ? $row->clusterHead : optional(optional(optional($fos)->reportingManager)->reportingManager)->reportingManager;
+                    $name = fn ($u) => e(optional($u)->name ?? '-');
 
-                    $salesManager = optional($row->user)->name ?? '-';
-                    $tl = optional(optional($row->user)->reportingManager)->name ?? '-';
-                    $srTl = optional(optional(optional($row->user)->reportingManager)->reportingManager)->name ?? '-';
-                    $clusterHead = optional(
-                        optional(
-                            optional(optional($row->user)->reportingManager)
-                            ->reportingManager
-                        )->reportingManager
-                    )->name ?? '-';
+                    $fullHierarchy = e('<strong>FOS:</strong> ' . $name($fos) . '<br><strong>TL:</strong> ' . $name($tl)
+                        . '<br><strong>Sr TL:</strong> ' . $name($srTl) . '<br><strong>CH:</strong> ' . $name($ch));
 
-                    $fullHierarchy = "
-                    <strong>SM:</strong> {$salesManager}<br>
-                    <strong>TL:</strong> {$tl}<br>
-                    <strong>Sr TL:</strong> {$srTl}<br>
-                    <strong>CH:</strong> {$clusterHead}
-                    ";
-
-                    return '
-                    <span 
-                        class="badge bg-label-primary team-hover"
-                        data-bs-toggle="tooltip"
-                        data-bs-html="true"
-                        title="'.$fullHierarchy.'"
-                    >
-                        '.$salesManager.' <i class="bx bx-group"></i>
-                    </span>';
+                    return '<span class="badge bg-label-primary team-hover" data-bs-toggle="tooltip" data-bs-html="true" title="' . $fullHierarchy . '">'
+                        . $name($fos) . ' <i class="bx bx-group"></i></span>';
                 })
                 ->addColumn('booking_confirm', function ($row) {
+                    $labels = ['pending' => 'Pending', 'approved' => 'Approved', 'cancelled' => 'Cancelled'];
+                    if (! auth()->user()->can('booking-status-update')) {
+                        $colour = ['approved' => 'success', 'pending' => 'warning', 'cancelled' => 'danger'][$row->booking_confirm] ?? 'secondary';
 
-                    return '<select onchange="updateBStatus(this, ' . $row->id . ')">
-                        <option value="pending" ' . ($row->booking_confirm == 'pending' ? 'selected' : '') . '>Pending</option>
-                        <option value="approved" ' . ($row->booking_confirm == 'approved' ? 'selected' : '') . '>Approved</option>
-                        <option value="cancelled" ' . ($row->booking_confirm == 'cancelled' ? 'selected' : '') . '>Cancelled</option>
-                    </select>';
+                        return '<span class="badge bg-' . $colour . '">' . ($labels[$row->booking_confirm] ?? '-') . '</span>';
+                    }
+                    $html = '<select onchange="updateBStatus(this, ' . (int) $row->id . ')" data-old="' . e($row->booking_confirm) . '" aria-label="Booking status">';
+                    foreach ($labels as $value => $label) {
+                        $html .= '<option value="' . $value . '"' . ($row->booking_confirm == $value ? ' selected' : '') . '>' . $label . '</option>';
+                    }
 
+                    return $html . '</select>';
                 })
 
                 // ->addColumn('registration_confirm', function ($row) {
@@ -277,42 +268,37 @@ class BookingController extends Controller
                 // })
  
                 ->addColumn('action', function ($row) {
-
-                    return '
-                    <div class="dropdown">
-                        <button class="btn p-0 dropdown-toggle hide-arrow" data-bs-toggle="dropdown">
-                            <i class="bx bx-dots-vertical-rounded"></i>
-                        </button>
-                    
-                        <div class="dropdown-menu">
-                            <a class="dropdown-item" href="' . route('booking.show', $row->id) . '">
-                                <i class="bx bx-show me-1"></i> View Booking
-                            </a>
-                            <a class="dropdown-item" href="' . route('booking.edit', $row->id) . '">
-                                <i class="bx bx-edit-alt me-1"></i> Edit
-                            </a>
-
-                            <a class="dropdown-item add-payment"
-                                data-id="'.$row->id.'"
-                                data-agreement="'.$row->agreement_value.'"
-                                data-percent="'.$row->total_brokerage_percent.'"
-                                data-brokerage="'.$row->final_revenue.'"
-                                data-status="'.$row->payment_status.'"
-                                data-bs-toggle="modal"
-                                data-bs-target="#addPaymentModal">
-
-                                <i class="bx bx-money me-1"></i> Add Payment
-                            </a>
-                            ' . (auth()->user()->can('booking-delete') ? '
-                            <div class="dropdown-divider"></div>
+                    $user = auth()->user();
+                    $items = '<a class="dropdown-item" href="' . route('booking.show', $row->id) . '"><i class="bx bx-show me-1"></i> View Booking</a>';
+                    if ($user->can('booking-edit')) {
+                        $items .= '<a class="dropdown-item" href="' . route('booking.edit', $row->id) . '"><i class="bx bx-edit-alt me-1"></i> Edit</a>';
+                    }
+                    if ($user->can('payment-create') || $user->can('payment-view')) {
+                        $items .= '<a class="dropdown-item add-payment" href="javascript:void(0)"
+                                data-id="' . $row->id . '"
+                                data-developer="' . (int) $row->developer_id . '"
+                                data-agreement="' . $row->agreement_value . '"
+                                data-percent="' . $row->total_brokerage_percent . '"
+                                data-brokerage="' . $row->final_revenue . '"
+                                data-status="' . e($row->payment_status) . '">
+                                <i class="bx bx-money me-1"></i> ' . ($user->can('payment-create') ? 'Invoices &amp; payments' : 'View invoices') . '</a>';
+                    }
+                    if ($user->can('booking-delete')) {
+                        $items .= '<div class="dropdown-divider"></div>
                             <a class="dropdown-item text-danger rs-delete-booking" href="javascript:void(0)"
                                 data-url="' . route('booking.destroy', $row->id) . '"
                                 data-id="' . $row->id . '"
                                 data-client="' . e($row->client_name) . '"
                                 data-invoiced="' . ((float) $row->total_invoice_amount > 0 ? 1 : 0) . '">
                                 <i class="bx bx-trash me-1"></i> Delete
-                            </a>' : '') . '
-                        </div>
+                            </a>';
+                    }
+
+                    return '<div class="dropdown">
+                        <button class="btn p-0 dropdown-toggle hide-arrow" data-bs-toggle="dropdown" aria-label="Actions">
+                            <i class="bx bx-dots-vertical-rounded"></i>
+                        </button>
+                        <div class="dropdown-menu">' . $items . '</div>
                     </div>';
                 })
                 ->rawColumns([
@@ -327,7 +313,7 @@ class BookingController extends Controller
 
                 ->make(true);
         }
-        $companyBanks = CompanyBankAccount::whereNull('deleted_at')
+        $companyBanks = CompanyBankAccount::query()
         ->orderBy('bank_name')
         ->get();
         $developerBillingEntities =
@@ -347,120 +333,161 @@ class BookingController extends Controller
          return view('booking.index', compact('companyBanks','developerBillingEntities','financialYears'));
     }
 
+    /** Lists the booking form needs: developers, projects (with their developer) and sales people. */
+    private function formData(?Booking $booking = null): array
+    {
+        $developers = Developer::orderBy('name')->get(['id', 'name']);
+        $projects = Project::orderBy('name')->get(['id', 'name', 'developer_id', 'base_brokerage_percent']);
+
+        // Sales people: active first, then people who have left (old bookings may still be theirs).
+        $salesManagers = User::orderByRaw("CASE WHEN status = 'Exited' THEN 1 ELSE 0 END")
+            ->orderBy('name')
+            ->get(['id', 'name', 'status']);
+
+        return [
+            'developer_name' => $developers,
+            'project_name' => $projects,
+            'salesManagers' => $salesManagers,
+        ];
+    }
+
     public function create()
     {
-        $developer_name = Developer::all();
-        $project_name   = Project::all();
-
-        // Get Business Unit ID where code = KREA
-        $businessUnit = BusinessUnit::where('code', 'KREA')->first();
-
-        // Fetch users belonging to that business unit
-        $salesManagers = User::where('business_unit_id', $businessUnit->id ?? null)
-                            ->get();
-
-        return view('booking.create', compact(
-            'developer_name',
-            'project_name',
-            'salesManagers'
-        ));
+        return view('booking.create', $this->formData());
     }
-    public function store(BookingRequest $request, BrokerageCalculationService $service)
+
+    public function store(BookingRequest $request)
     {
-        $booking = new Booking();
+        $booking = DB::transaction(function () use ($request) {
+            [$developerId, $projectId] = $this->resolveDeveloperAndProject($request);
 
-        // Basic Details
-        $booking->booking_date = $request->booking_date;
-        $booking->client_name = $request->client_name;
-        $booking->client_contact = $request->client_contact;
-        $booking->lead_source = $request->lead_source;
+            $booking = new Booking();
+            $booking->fill($this->bookingFields($request));
+            $booking->developer_id = $developerId;
+            $booking->project_id = $projectId;
+            $booking->created_by = auth()->id();
+            $booking->save(); // the model re-runs the site ladder and AOP
 
-        $booking->project_id = $request->project_id;
-        $booking->developer_id = $request->developer_id;
-        $booking->tower = $request->tower ?? '';
-        $booking->wing = $request->wing ?? '';
-        $booking->flat_no = $request->flat_no ?? '';
-        $booking->configuration = $request->configuration ?? '';
-
-        // Financial
-        $booking->booking_amount = $request->booking_amount ?? 0;   
-        $booking->agreement_value = $request->agreement_value ?? 0;
-
-        $booking->additional_kicker = $request->additional_kicker ?? 0;
-        $booking->passback = $request->passback ?? 0;
-
-        // Registration
-        $booking->registration_date = $request->registration_date;
-        $booking->remark = $request->remark;
-        $booking->sales_user_id = $request->sales_user_id;
-
-        $booking->created_by = auth()->id();
-
-        $booking->save();
-
-        // Recalculate Site Ladder
-        $service->recalculateAll($booking->project_id);
-        
-        // Recalculate Developer AOP
-        $service->recalculateDeveloperAop($booking->developer_id);
+            return $booking;
+        });
 
         return redirect()
             ->route('booking.index')
-            ->with('success', 'Booking Added Successfully');
+            ->with('success', 'Booking #' . $booking->id . ' added');
+    }
+
+    /**
+     * Developer and project for a new booking: picked from the lists, or typed in as new ones.
+     * A new developer is saved to developers, a new project (with its developer and base %) to projects.
+     */
+    private function resolveDeveloperAndProject(BookingRequest $request): array
+    {
+        $developerId = $request->input('developer_id') ?: null;
+        $projectId = $request->input('project_id') ?: null;
+
+        $newDeveloper = $request->input('new_developer_name');
+        if (! $developerId && $newDeveloper) {
+            // Same name already there (any case): use it instead of making a copy.
+            $developer = Developer::whereRaw('LOWER(name) = ?', [mb_strtolower($newDeveloper)])->first()
+                ?: Developer::create(['name' => $newDeveloper]);
+            $developerId = $developer->id;
+        }
+
+        $newProject = $request->input('new_project_name');
+        if (! $projectId && $newProject) {
+            if (! $developerId) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'developer_id' => 'Pick or add the developer of the new project.',
+                ]);
+            }
+            $existing = Project::withTrashed()->whereRaw('LOWER(name) = ?', [mb_strtolower($newProject)])->first();
+            if ($existing && ! $existing->trashed() && (int) $existing->developer_id === (int) $developerId) {
+                $projectId = $existing->id;
+            } elseif ($existing) {
+                $owner = optional(Developer::withTrashed()->find($existing->developer_id))->name ?? 'another developer';
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'new_project_name' => $existing->trashed()
+                        ? 'A deleted project is already called "' . $existing->name . '". Use another name, or ask an admin to bring it back.'
+                        : 'A project called "' . $existing->name . '" already exists under ' . $owner . '. Pick it from the Project list.',
+                ]);
+            } else {
+                $projectId = Project::create([
+                    'name' => $newProject,
+                    'developer_id' => $developerId,
+                    'base_brokerage_percent' => $request->input('new_project_base_percent') ?? 0,
+                    'rera_number' => $request->input('new_project_rera'),
+                ])->id;
+            }
+        }
+
+        $this->checkProjectDeveloper($projectId, $developerId);
+
+        return [$developerId, $projectId];
+    }
+
+    /** A project belongs to one developer; stop a booking pairing it with another. */
+    private function checkProjectDeveloper($projectId, $developerId): void
+    {
+        $project = Project::find($projectId);
+        if ($project && $project->developer_id && (int) $project->developer_id !== (int) $developerId) {
+            $owner = optional(Developer::find($project->developer_id))->name ?? 'another developer';
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'project_id' => $project->name . ' belongs to ' . $owner . '. Pick that developer, or another project.',
+            ]);
+        }
+    }
+
+    /** Booking fields from the form (empty money fields count as 0). */
+    private function bookingFields(BookingRequest $request): array
+    {
+        return [
+            'booking_date' => $request->booking_date,
+            'client_name' => trim($request->client_name),
+            'client_contact' => $request->client_contact,
+            'lead_source' => $request->lead_source,
+            'tower' => $request->tower ?? '',
+            'wing' => $request->wing ?? '',
+            'flat_no' => $request->flat_no ?? '',
+            'configuration' => $request->configuration ?? '',
+            'booking_amount' => $request->booking_amount ?? 0,
+            'agreement_value' => $request->agreement_value ?? 0,
+            'additional_kicker' => $request->additional_kicker ?? 0,
+            'passback' => $request->passback ?? 0,
+            'registration_date' => $request->registration_date,
+            'sales_user_id' => $request->sales_user_id,
+            'remark' => $request->remark,
+        ];
     }
 
     public function edit($id)
     {
         $booking = Booking::findOrFail($id);
-
-        $developer_name = Developer::all();
-        $project_name   = Project::all();
-        $salesManagers  = User::all();   // <-- FIXED
+        $this->authorizeBookingAccess($booking);
 
         // People who can be picked as TL / Sr. TL / CH on this booking
         $teamOptions = [];
         foreach (['TL' => 'TL', 'Sr. TL' => 'Sr. TL', 'CH' => 'CH'] as $key => $role) {
-            $teamOptions[$key] = User::role($role)->orderBy('name')->get(['id', 'name', 'status']);
+            $teamOptions[$key] = User::whereHas('roles', fn ($q) => $q->where('name', $role))->orderBy('name')->get(['id', 'name', 'status']);
         }
 
-        return view('booking.edit', compact(
-            'booking',
-            'developer_name',
-            'project_name',
-            'salesManagers',
-            'teamOptions'
-        ));
+        return view('booking.edit', array_merge($this->formData($booking), compact('booking', 'teamOptions')));
     }
-    public function update(
-        BookingRequest $request,
-        $id,
-        BrokerageCalculationService $service
-        ) {
+
+    public function update(BookingRequest $request, $id)
+    {
         $booking = Booking::findOrFail($id);
-    
-        // Store old values before updating
-        $oldProjectId   = $booking->project_id;
-        $oldDeveloperId = $booking->developer_id;
-    
-        $booking->update([
-            'project_id'         => $request->project_id,
-            'developer_id'       => $request->developer_id,
-            'client_name'        => $request->client_name,
-            'booking_date'       => $request->booking_date,
-            'client_contact'     => $request->client_contact,
-            'lead_source'        => $request->lead_source,
-            'tower'              => $request->tower ?? '',
-            'wing'               => $request->wing ?? '',
-            'flat_no'            => $request->flat_no ?? '',
-            'configuration'      => $request->configuration ?? '',
-            'booking_amount'     => $request->booking_amount,
-            'agreement_value'    => $request->agreement_value,
-            'passback'           => $request->passback,
-            'additional_kicker'  => $request->additional_kicker,
-            'registration_date'  => $request->registration_date,
-            'sales_user_id'      => $request->sales_user_id,
-            'remark'             => $request->remark,
-        ]);
+        $this->authorizeBookingAccess($booking);
+
+        // Old bookings may pair a project with another developer; only check when either is changed.
+        if ((int) $request->project_id !== (int) $booking->project_id
+            || (int) $request->developer_id !== (int) $booking->developer_id) {
+            $this->checkProjectDeveloper($request->project_id, $request->developer_id);
+        }
+
+        $fields = $this->bookingFields($request);
+        $fields['project_id'] = $request->project_id;
+        $fields['developer_id'] = $request->developer_id;
+        $booking->update($fields); // the model re-runs brokerage when value, date, project, kicker or passback change
 
         // Team at the time of booking: refill from the reporting chain, or keep what was picked by hand.
         if ($request->boolean('team_auto')) {
@@ -484,46 +511,12 @@ class BookingController extends Controller
             }
         }
 
-    
-        /*
-        |--------------------------------------------------------------------------
-        | Recalculate OLD project
-        |--------------------------------------------------------------------------
-        */
-    
-        if ($oldProjectId != $booking->project_id) {
-            $service->recalculateAll($oldProjectId);
-        }
-    
-        /*
-        |--------------------------------------------------------------------------
-        | Recalculate NEW project
-        |--------------------------------------------------------------------------
-        */
-    
-        $service->recalculateAll($booking->project_id);
-    
-        /*
-        |--------------------------------------------------------------------------
-        | Recalculate OLD developer AOP
-        |--------------------------------------------------------------------------
-        */
-    
-        if ($oldDeveloperId != $booking->developer_id) {
-            $service->recalculateDeveloperAop($oldDeveloperId);
-        }
-    
-        /*
-        |--------------------------------------------------------------------------
-        | Recalculate NEW developer AOP
-        |--------------------------------------------------------------------------
-        */
-    
-        $service->recalculateDeveloperAop($booking->developer_id);
-    
+        // Brokerage may have changed: refresh what is pending and the Completed / Partial status.
+        app(\App\Services\BookingPaymentSummary::class)->refresh($booking->id);
+
         return redirect()
             ->route('booking.index')
-            ->with('success', 'Booking Updated Successfully');
+            ->with('success', 'Booking #' . $booking->id . ' updated');
     }
 
     public function downloadPdf($id)
@@ -536,37 +529,22 @@ class BookingController extends Controller
         ])->findOrFail($id);
 
         // Same rule as the list: sales people only open their own team's bookings.
-        $viewer = auth()->user();
-        if (! $viewer->hasAnyRole(['Superadmin', 'Super Admin', 'Admin', 'CRM', 'Accounts'])
-            && ! in_array($booking->sales_user_id, $this->getAccessibleUserIds($viewer))) {
-            abort(403, 'This booking belongs to another team.');
-        }
+        $this->authorizeBookingAccess($booking);
 
         $pdf = Pdf::loadView('booking.pdf', compact('booking'))
             ->setPaper('a4', 'portrait');
 
         return $pdf->download('booking-'.$booking->id.'.pdf');
     }
-    public function destroy($id, BrokerageCalculationService $service)
+
+    public function destroy($id)
     {
         $booking = Booking::findOrFail($id);
 
         // Same access rule as the list: only bookings this user can see
-        $user = auth()->user();
-        if (!$user->hasAnyRole(['Super Admin', 'Admin', 'CRM', 'Accounts'])
-            && !in_array($booking->sales_user_id, $this->getAccessibleUserIds($user))) {
-            abort(403);
-        }
+        $this->authorizeBookingAccess($booking);
 
-        $booking->delete();
-
-        // One booking fewer changes the project's site ladder and the developer's AOP
-        if ($booking->project_id) {
-            $service->recalculateAll($booking->project_id);
-        }
-        if ($booking->developer_id) {
-            $service->recalculateDeveloperAop($booking->developer_id);
-        }
+        $booking->delete(); // the model re-runs the project's site ladder and the developer's AOP
 
         return redirect()->back()->with('success', 'Booking #' . $booking->id . ' deleted');
     }
@@ -579,6 +557,8 @@ class BookingController extends Controller
             'user.reportingManager.reportingManager.reportingManager',
             'brokeragePayments'
         ])->findOrFail($id);
+        $this->authorizeBookingAccess($booking);
+
         $timeline = BookingBrokeragePayment::where('booking_id', $booking->id)
             ->orderBy('invoice_date')
             ->get();
@@ -595,54 +575,47 @@ class BookingController extends Controller
 
     public function updateStatus(Request $request)
     {
-        $bookingId = $request->id;
-        $registration_confirm = $request->registration_confirm;
-
-        Booking::where('id', $bookingId)->update(['registration_confirm' => $registration_confirm]);
+        $request->validate(['id' => 'required|integer', 'registration_confirm' => 'required|boolean']);
+        $booking = Booking::findOrFail($request->id);
+        $this->authorizeBookingAccess($booking);
+        $booking->update(['registration_confirm' => $request->boolean('registration_confirm')]);
 
         return response()->json(['message' => 'The booking status updated successfully']);
     }
     public function updateIStatus(Request $request)
     {
-        $bookingId = $request->id;
-        $invoice_raised = $request->invoice_raised;
-
-        Booking::where('id', $bookingId)->update(['invoice_raised' => $invoice_raised]);
+        $request->validate(['id' => 'required|integer', 'invoice_raised' => 'required|boolean']);
+        $booking = Booking::findOrFail($request->id);
+        $this->authorizeBookingAccess($booking);
+        $booking->update(['invoice_raised' => $request->boolean('invoice_raised')]);
 
         return response()->json(['message' => 'The invoice status updated successfully']);
     }
     public function updateBStatus(Request $request)
     {
+        $request->validate([
+            'id' => 'required|integer',
+            'booking_confirm' => 'required|in:pending,approved,cancelled',
+        ]);
         $booking = Booking::findOrFail($request->id);
+        $this->authorizeBookingAccess($booking);
 
-        $booking->booking_confirm = $request->booking_confirm;
-        $booking->save();
-
-        if ($request->booking_confirm === 'approved') {
-        
-            // Recalculate Site Ladder
-            app(\App\Services\BrokerageCalculationService::class)
-                ->recalculateAll($booking->project_id);
-        
-            // Recalculate Developer AOP
-            app(\App\Services\BrokerageCalculationService::class)
-                ->recalculateDeveloperAop($booking->developer_id);
-        
-        } else {
-        
-            $this->resetBrokerage($booking);
-        
-            // Recalculate Site Ladder
-            app(\App\Services\BrokerageCalculationService::class)
-                ->recalculateAll($booking->project_id);
-        
-            // Recalculate Developer AOP
-            app(\App\Services\BrokerageCalculationService::class)
-                ->recalculateDeveloperAop($booking->developer_id);
+        if ($booking->booking_confirm === $request->booking_confirm) {
+            return response()->json(['message' => 'No change']);
         }
 
+        // Only approved bookings earn brokerage: clear it first when a booking is set to pending or cancelled.
+        if ($request->booking_confirm !== 'approved') {
+            $this->resetBrokerage($booking);
+        }
+
+        $booking->booking_confirm = $request->booking_confirm;
+        $booking->save(); // the model re-runs the site ladder and AOP for the project and developer
+
+        app(\App\Services\BookingPaymentSummary::class)->refresh($booking->id);
+
         return response()->json([
-            'message' => 'Booking status updated successfully'
+            'message' => 'Booking #' . $booking->id . ' is now ' . ucfirst($request->booking_confirm)
         ]);
     }
     private function resetBrokerage($booking)
@@ -656,7 +629,7 @@ class BookingController extends Controller
         $booking->amount_receivable = 0;
         $booking->tds_amount = 0;
 
-        $booking->save();
+        $booking->saveQuietly();
     }
 
     public function projects()
@@ -688,7 +661,7 @@ class BookingController extends Controller
             return response()->json([]);
         }
 
-        return User::role($roleName)
+        return User::whereHas('roles', fn ($q) => $q->where('name', $roleName))
             ->select('id','name')
             ->orderBy('name')
             ->get();
@@ -742,12 +715,13 @@ class BookingController extends Controller
             ->with([
                 'project',
                 'developer',
-                'user.reportingManager.reportingManager.reportingManager'
+                'user.reportingManager.reportingManager.reportingManager',
+                'teamLeader', 'seniorTeamLeader', 'clusterHead',
             ])
             ->select('bookings.*');
 
         // ✅ FULL ACCESS ROLES
-        if (!$user->hasAnyRole(['Super Admin', 'Admin', 'CRM', 'Accounts'])) {
+        if (!$user->hasAnyRole(self::bookingFullAccessRoles())) {
 
             $accessibleUserIds = $this->getAccessibleUserIds($user);
 
@@ -779,32 +753,33 @@ class BookingController extends Controller
             $query->where('sales_user_id', $request->fos_id);
         }
 
+        // TL / Sr TL / CH: the team saved on the booking; bookings with no saved team use today's reporting line.
+        $noSavedTeam = fn ($q) => $q->whereNull('bookings.tl_user_id')->whereNull('bookings.sr_tl_user_id')->whereNull('bookings.ch_user_id');
+
         if ($request->filled('tl_id')) {
-
-            $query->whereHas('user', function ($q) use ($request) {
-
-                $q->where('reporting_manager_id', $request->tl_id);
+            $id = (int) $request->tl_id;
+            $query->where(function ($q) use ($id, $noSavedTeam) {
+                $q->where('bookings.tl_user_id', $id)
+                    ->orWhere(fn ($w) => $noSavedTeam($w)->whereHas('user', fn ($u) => $u->where('reporting_manager_id', $id)));
             });
         }
 
         if ($request->filled('srtl_id')) {
-
-            $query->whereHas('user.reportingManager', function ($q) use ($request) {
-
-                $q->where('reporting_manager_id', $request->srtl_id);
+            $id = (int) $request->srtl_id;
+            $query->where(function ($q) use ($id, $noSavedTeam) {
+                $q->where('bookings.sr_tl_user_id', $id)
+                    ->orWhere(fn ($w) => $noSavedTeam($w)->whereHas('user.reportingManager', fn ($u) => $u->where('reporting_manager_id', $id)));
             });
         }
 
         if ($request->filled('ch_id')) {
-
-            $query->whereHas(
-                'user.reportingManager.reportingManager',
-                function ($q) use ($request) {
-
-                    $q->where('reporting_manager_id', $request->ch_id);
-                }
-            );
+            $id = (int) $request->ch_id;
+            $query->where(function ($q) use ($id, $noSavedTeam) {
+                $q->where('bookings.ch_user_id', $id)
+                    ->orWhere(fn ($w) => $noSavedTeam($w)->whereHas('user.reportingManager.reportingManager', fn ($u) => $u->where('reporting_manager_id', $id)));
+            });
         }
+
         if ($request->filled('lead_source')) {
 
             $query->where(

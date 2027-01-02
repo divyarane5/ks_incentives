@@ -1,6 +1,7 @@
 @extends('layouts.app')
 
 @section('content')
+@include('include.form-errors')
 
 <div class="container-xxl flex-grow-1 container-p-y">
 

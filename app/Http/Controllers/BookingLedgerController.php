@@ -34,6 +34,10 @@ class BookingLedgerController extends Controller
 
         // Total brokerage (from mandate)
         $brokerage = $booking->brokerage;
+        if (! $brokerage) {
+            return redirect()->route('mandate_bookings.edit', $booking->id)
+                ->with('error', 'No brokerage yet for this booking: open Edit, check the payments and save to work it out.');
+        }
 
         // All ledger entries
         $ledgers = $booking->brokerageLedgers()
@@ -200,7 +204,25 @@ class BookingLedgerController extends Controller
         }
 
         $bookingId = $ledger->booking_id;
-        $ledger->delete();
+
+        // An adjustment is saved as a pair (CP +x% and OUR -x%): delete both, so the split stays whole.
+        $partner = null;
+        if ($ledger->entry_type === 'adjustment') {
+            $partner = MandateBookingBrokerageLedger::where('booking_id', $ledger->booking_id)
+                ->where('entry_type', 'adjustment')
+                ->where('is_locked', 0)
+                ->where('party_type', $ledger->party_type === 'CP' ? 'OUR' : 'CP')
+                ->where('brokerage_percent', -1 * (float) $ledger->brokerage_percent)
+                ->whereDate('effective_from', $ledger->effective_from)
+                ->where('id', $ledger->party_type === 'CP' ? '>' : '<', $ledger->id)
+                ->orderBy('id', $ledger->party_type === 'CP' ? 'asc' : 'desc')
+                ->first();
+        }
+
+        DB::transaction(function () use ($ledger, $partner) {
+            $ledger->delete();
+            optional($partner)->delete();
+        });
 
         return redirect()
             ->route('mandate_bookings.ledgers', $bookingId)

@@ -530,73 +530,132 @@ class MandateBookingController extends Controller
             }
 
             /**
-             * STEP 2: UPDATE BOOKING MASTER
+             * STEP 2: UPDATE BOOKING MASTER (every field the edit form shows; the creator stays as it was)
              */
             $booking = DB::table('mandate_bookings')->where('id', $id)->first();
-            $closingManagerId  = $request->filled('closing_manager_id')
-                ? (int) $request->closing_manager_id
-                : null;
+            abort_unless($booking, 404);
 
-            $presalesId = $request->filled('presales_id')
-                ? (int) $request->presales_id
-                : null;
+            $closingManagerId  = $request->filled('closing_manager_id') ? (int) $request->closing_manager_id : null;
+            $presalesId        = $request->filled('presales_id') ? (int) $request->presales_id : null;
+            $sourcingManagerId = $request->filled('sourcing_manager_id') ? (int) $request->sourcing_manager_id : null;
 
-            $sourcingManagerId = $request->filled('sourcing_manager_id')
-                ? (int) $request->sourcing_manager_id
-                : null;
-            DB::table('mandate_bookings')->where('id', $id)->update([
+            $master = [
                 'booking_date' => $request->booking_date,
                 'project_id'   => $request->project_id,
                 'booking_source' => $request->booking_source,
-                'channel_partner_id' => $request->channel_partner_id,
+                'channel_partner_id' => $request->booking_source === 'Channel Partner' ? $request->channel_partner_id : null,
                 'closing_manager_id'  => $closingManagerId,
                 'presales_id'         => $presalesId,
                 'sourcing_manager_id' => $sourcingManagerId,
-
-                // ✅ CREATED BY (logged-in user)
-                'created_by' => auth()->id(),
                 'updated_at' => now(),
-            ]);
- 
+            ];
+            foreach (['tower', 'wing', 'unit_no', 'floor_no', 'configuration', 'rera_carpet_area', 'parking_count',
+                      'parking_type', 'property_type', 'reference_name', 'reference_contact', 'source_remark'] as $field) {
+                if ($request->exists($field)) {
+                    $master[$field] = $request->input($field);
+                }
+            }
+            if ($request->hasFile('booking_form_file')) {
+                $master['booking_form_file'] = $request->file('booking_form_file')->store('booking_forms', 'public');
+            }
+            DB::table('mandate_bookings')->where('id', $id)->update($master);
+
+            /**
+             * STEP 2B: APPLICANTS (changed in place; KYC files kept unless a new one is uploaded)
+             */
+            foreach ($request->applicants as $key => $applicant) {
+                if (empty($applicant['first_name'])) {
+                    continue;
+                }
+                $row = [
+                    'type' => $applicant['type'],
+                    'first_name' => $applicant['first_name'],
+                    'middle_name' => $applicant['middle_name'] ?? null,
+                    'last_name' => $applicant['last_name'] ?? null,
+                    'mobile' => $applicant['mobile'],
+                    'alternate_mobile' => $applicant['alternate_mobile'] ?? null,
+                    'email' => $applicant['email'] ?? null,
+                    'pan_number' => $applicant['pan_number'] ?? null,
+                    'aadhar_number' => $applicant['aadhar_number'] ?? null,
+                    'updated_at' => now(),
+                ];
+                if ($request->hasFile("applicants.$key.pan_file")) {
+                    $row['pan_file'] = $request->file("applicants.$key.pan_file")->store('kyc', 'public');
+                }
+                if ($request->hasFile("applicants.$key.aadhar_file")) {
+                    $row['aadhar_file'] = $request->file("applicants.$key.aadhar_file")->store('kyc', 'public');
+                }
+                $applicantId = ! empty($applicant['id'])
+                    ? DB::table('mandate_booking_applicants')->where('booking_id', $id)->where('id', $applicant['id'])->value('id')
+                    : null;
+                if ($applicantId) {
+                    DB::table('mandate_booking_applicants')->where('id', $applicantId)->update($row);
+                } else {
+                    $applicantId = DB::table('mandate_booking_applicants')->insertGetId($row + ['booking_id' => $id, 'created_at' => now()]);
+                }
+                foreach ($applicant['addresses'] ?? [] as $type => $address) {
+                    DB::table('mandate_booking_addresses')->updateOrInsert(
+                        ['applicant_id' => $applicantId, 'address_type' => $type],
+                        [
+                            'address' => $address['address'] ?? null,
+                            'city' => $address['city'] ?? null,
+                            'state' => $address['state'] ?? null,
+                            'pincode' => $address['pincode'] ?? null,
+                            'updated_at' => now(),
+                        ]
+                    );
+                }
+            }
+
             /**
              * STEP 3: FINANCE
              */
-            DB::table('mandate_booking_finances')->where('booking_id', $id)->delete();
-
             $finance = $request->finance;
-
             $agreementValue =
                 ($finance['unit_value'] ?? 0) +
                 ($finance['other_charges'] ?? 0) +
                 ($finance['car_park_charges'] ?? 0);
-
-            DB::table('mandate_booking_finances')->insert([
-                'booking_id' => $id,
-                'unit_value' => $finance['unit_value'],
-                'other_charges' => $finance['other_charges'] ?? 0,
-                'car_park_charges' => $finance['car_park_charges'] ?? 0,
-                'agreement_value' => $agreementValue,
-                'current_due_percent' => $finance['current_due_percent'] ?? 0,
-                'is_registered' => $request->boolean('is_registered'),
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
+            DB::table('mandate_booking_finances')->updateOrInsert(
+                ['booking_id' => $id],
+                [
+                    'unit_value' => $finance['unit_value'],
+                    'other_charges' => $finance['other_charges'] ?? 0,
+                    'car_park_charges' => $finance['car_park_charges'] ?? 0,
+                    'agreement_value' => $agreementValue,
+                    'current_due_percent' => $finance['current_due_percent'] ?? 0,
+                    'is_registered' => $request->boolean('is_registered'),
+                    'updated_at' => now(),
+                ]
+            );
 
             /**
-             * STEP 4: PAYMENTS
+             * STEP 4: PAYMENTS (kept by id: bank, transaction, cheque and proof are no longer lost on edit)
              */
-            DB::table('mandate_booking_payments')->where('booking_id', $id)->delete();
-
-            foreach ($request->payments as $payment) {
-                DB::table('mandate_booking_payments')->insert([
-                    'booking_id' => $id,
+            $keepPayments = [];
+            foreach ($request->payments as $key => $payment) {
+                $row = [
                     'amount' => $payment['amount'],
                     'mode' => $payment['mode'],
                     'date' => $payment['date'] ?? null,
-                    'created_at' => now(),
+                    'bank_name' => $payment['bank_name'] ?? null,
+                    'transaction_id' => $payment['transaction_id'] ?? null,
+                    'cheque_number' => $payment['cheque_number'] ?? null,
                     'updated_at' => now(),
-                ]);
+                ];
+                if ($request->hasFile("payments.$key.proof")) {
+                    $row['proof'] = $request->file("payments.$key.proof")->store('payment_proofs', 'public');
+                }
+                $paymentId = ! empty($payment['id'])
+                    ? DB::table('mandate_booking_payments')->where('booking_id', $id)->where('id', $payment['id'])->value('id')
+                    : null;
+                if ($paymentId) {
+                    DB::table('mandate_booking_payments')->where('id', $paymentId)->update($row);
+                } else {
+                    $paymentId = DB::table('mandate_booking_payments')->insertGetId($row + ['booking_id' => $id, 'created_at' => now()]);
+                }
+                $keepPayments[] = $paymentId;
             }
+            DB::table('mandate_booking_payments')->where('booking_id', $id)->whereNotIn('id', $keepPayments ?: [0])->delete();
 
             /**
              * STEP 5: CALCULATE PAYMENT %
@@ -626,7 +685,8 @@ class MandateBookingController extends Controller
                 $scenario = 'SCENARIO_1';
                 $reason = 'Threshold payment completed & registration done';
             } elseif (
-                $paymentPercent >= (float) ($finance['current_due_percent'] ?? 0)
+                (float) ($finance['current_due_percent'] ?? 0) > 0
+                && $paymentPercent >= (float) ($finance['current_due_percent'] ?? 0)
             ) {
                 $isEligible = true;
                 $scenario = 'SCENARIO_2';
@@ -679,6 +739,8 @@ class MandateBookingController extends Controller
             /**
              * STEP 11: SAVE BOOKING BROKERAGE (TOTAL)
              */
+            $existingBrokerage = MandateBookingBrokerage::where('booking_id', $id)->first();
+            $keepStatus = $existingBrokerage && $existingBrokerage->status === 'paid';
             MandateBookingBrokerage::updateOrCreate(
                 ['booking_id' => $id],
                 [
@@ -696,8 +758,9 @@ class MandateBookingController extends Controller
                     'is_eligible' => $isEligible,
                     'eligibility_scenario' => $scenario,
                     'eligibility_reason' => $reason,
-                    'status' => $isEligible ? 'approved' : 'pending',
-                    'eligible_at' => $isEligible ? now() : null,
+                    // A paid brokerage stays paid; the first eligible date is kept
+                    'status' => $keepStatus ? 'paid' : ($isEligible ? 'approved' : 'pending'),
+                    'eligible_at' => $isEligible ? (optional($existingBrokerage)->eligible_at ?: now()) : null,
                 ]
             );
 
@@ -722,9 +785,13 @@ class MandateBookingController extends Controller
                 ->route('mandate_bookings.index')
                 ->with('success', 'Booking updated successfully');
 
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            DB::rollBack();
+            throw $e;
         } catch (\Throwable $e) {
             DB::rollBack();
-            return back()->withErrors(['error' => $e->getMessage()]);
+            report($e);
+            return back()->withInput()->withErrors(['error' => 'Not saved: ' . $e->getMessage()]);
         }
     }
 

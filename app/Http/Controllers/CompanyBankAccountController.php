@@ -71,7 +71,7 @@ class CompanyBankAccountController extends Controller
             'gstin' => 'nullable',
         ]);
 
-        CompanyBankAccount::create($request->all());
+        CompanyBankAccount::create($request->only(['account_name', 'bank_name', 'account_number', 'ifsc', 'gstin', 'status']));
 
         return redirect()->route('company-bank.index')
             ->with('success','Created successfully');
@@ -95,6 +95,10 @@ class CompanyBankAccountController extends Controller
 
     public function destroy($id)
     {
+        if (\App\Models\BookingBrokeragePayment::where('company_bank_account_id', $id)->exists()) {
+            return redirect()->route('company-bank.index')
+                ->with('error', 'Not deleted: invoices are linked to this bank account. Mark it inactive instead.');
+        }
         CompanyBankAccount::where('id',$id)->delete();
 
         return redirect()->route('company-bank.index')

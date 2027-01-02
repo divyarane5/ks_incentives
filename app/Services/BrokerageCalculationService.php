@@ -32,9 +32,51 @@ class BrokerageCalculationService
                 ->whereNotNull('developer_id')->distinct()->pluck('developer_id')->all());
         }
 
-        foreach (array_unique(array_map('intval', $developerIds)) as $developerId) {
+        $developerIds = array_unique(array_map('intval', $developerIds));
+        foreach ($developerIds as $developerId) {
             $this->recalculateDeveloperAop($developerId);
         }
+
+        // Brokerage moved, so the pending brokerage and Completed / Partial status of these bookings move too.
+        $this->refreshPaymentSummaries($projectIds, $developerIds);
+    }
+
+    /** Re-run one project's brokerage after its base % or site ladder was edited. */
+    public function recalculateProject($projectId): void
+    {
+        $developerIds = Booking::where('project_id', $projectId)
+            ->whereNotNull('developer_id')->distinct()->pluck('developer_id')->all();
+        $this->recalculateAll($projectId);
+        foreach ($developerIds as $developerId) {
+            $this->recalculateDeveloperAop($developerId);
+        }
+        $this->refreshPaymentSummaries([$projectId], $developerIds);
+    }
+
+    /** Re-run brokerage for every project of a developer after its AOP ladder was edited. */
+    public function recalculateDeveloper($developerId): void
+    {
+        $projectIds = Booking::where('developer_id', $developerId)
+            ->whereNotNull('project_id')->distinct()->pluck('project_id')->all();
+        $developerIds = [(int) $developerId];
+        foreach ($projectIds as $projectId) {
+            $this->recalculateAll($projectId);
+            $developerIds = array_merge($developerIds, Booking::where('project_id', $projectId)
+                ->whereNotNull('developer_id')->distinct()->pluck('developer_id')->all());
+        }
+        $developerIds = array_unique(array_map('intval', $developerIds));
+        foreach ($developerIds as $id) {
+            $this->recalculateDeveloperAop($id);
+        }
+        $this->refreshPaymentSummaries($projectIds, $developerIds);
+    }
+
+    private function refreshPaymentSummaries(array $projectIds, array $developerIds): void
+    {
+        $summary = app(BookingPaymentSummary::class);
+        Booking::where(function ($q) use ($projectIds, $developerIds) {
+            $q->whereIn('project_id', $projectIds ?: [0])->orWhereIn('developer_id', $developerIds ?: [0]);
+        })->pluck('id')->each(fn ($id) => $summary->refresh($id));
     }
 
     public function recalculateAll($projectId)
