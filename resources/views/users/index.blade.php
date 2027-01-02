@@ -77,7 +77,7 @@
         <button type="button" class="kp-fact" data-quick="all"><div class="l">All</div><div class="v">{{ $counts['all'] }}</div><div class="s">newest first</div></button>
         <button type="button" class="kp-fact" data-quick="active"><div class="l">Active</div><div class="v">{{ $counts['active'] }}</div><div class="s">people working now</div></button>
         <button type="button" class="kp-fact" data-quick="probation"><div class="l">On probation</div><div class="v">{{ $counts['probation'] }}</div><div class="s">not yet confirmed</div></button>
-        <div class="kp-fact"><div class="l">New joiners</div><div class="v">{{ $counts['joined'] }}</div><div class="s">this and last 2 months</div></div>
+        <button type="button" class="kp-fact" data-quick="joined"><div class="l">New joiners</div><div class="v">{{ $counts['joined'] }}</div><div class="s">this and last 2 months</div></button>
         <button type="button" class="kp-fact" data-quick="inactive"><div class="l">Inactive</div><div class="v">{{ $counts['inactive'] }}</div><div class="s">left, not closed</div></button>
         <button type="button" class="kp-fact" data-quick="exited"><div class="l">Exited</div><div class="v">{{ $counts['exited'] }}</div><div class="s">have left</div></button>
     </div>
@@ -90,6 +90,7 @@
         <button type="button" class="btn btn-outline-primary" id="ulFilterBtn"><i class="bx bx-filter-alt"></i> Filters <span class="badge bg-primary ms-1" id="ulFilterCount" style="display:none">0</span></button>
     </div>
 
+    <input type="hidden" id="joined_recent" value="">
     <div class="kp-panel ul-filters" id="UserFilter">
         <div class="kp-panel-b row g-3" style="padding:14px">
             <div class="col-6 col-md-3">
@@ -195,7 +196,7 @@
 
 <script type="text/javascript">
 $(document).ready(function () {
-    var filterIds = ['status', 'employment_status', 'business_unit_id', 'department_id', 'designation_id', 'role_id', 'reporting_manager_id'];
+    var filterIds = ['status', 'employment_status', 'business_unit_id', 'department_id', 'designation_id', 'role_id', 'reporting_manager_id', 'joined_recent'];
     try { var saved = JSON.parse(localStorage.getItem('kpUserFilters2') || '{}'); filterIds.forEach(function (id) { if (saved[id]) $('#' + id).val(saved[id]); }); } catch (e) {}
 
     var table = $('#user-datatable').DataTable({
@@ -236,7 +237,8 @@ $(document).ready(function () {
         try { localStorage.setItem('kpUserFilters2', JSON.stringify(o)); } catch (e) {}
         var st = $('#status').val(), em = $('#employment_status').val();
         $('[data-quick]').removeClass('on');
-        if (st === 'Active' && em === 'Probation') $('[data-quick="probation"]').addClass('on');
+        if ($('#joined_recent').val()) $('[data-quick="joined"]').addClass('on');
+        else if (st === 'Active' && em === 'Probation') $('[data-quick="probation"]').addClass('on');
         else if (st === 'Active' && !em) $('[data-quick="active"]').addClass('on');
         else if (st === 'Exited') $('[data-quick="exited"]').addClass('on');
         else if (st === 'Inactive') $('[data-quick="inactive"]').addClass('on');
@@ -249,13 +251,15 @@ $(document).ready(function () {
     $('#UserFilter select.raw-select').on('change', function () { countFilters(); table.ajax.reload(); });
     $('#clear').on('click', function () {
         $('#UserFilter select').val('');
+        $('#joined_recent').val('');
         $('#UserFilter select:not(.raw-select)').selectpicker('refresh');
         countFilters(); table.ajax.reload();
     });
     $('[data-quick]').on('click', function () {
         var q = $(this).data('quick');
-        $('#status').val({all: '', active: 'Active', probation: 'Active', inactive: 'Inactive', exited: 'Exited'}[q]);
+        $('#status').val({all: '', active: 'Active', probation: 'Active', joined: 'Active', inactive: 'Inactive', exited: 'Exited'}[q]);
         $('#employment_status').val(q === 'probation' ? 'Probation' : '');
+        $('#joined_recent').val(q === 'joined' ? '1' : '');
         countFilters(); table.ajax.reload();
     });
 

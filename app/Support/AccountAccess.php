@@ -30,6 +30,16 @@ class AccountAccess
         return $user->password && Hash::check(self::DEFAULT_PASSWORD, $user->password);
     }
 
+    /**
+     * Password a brand-new employee starts with (Excel upload, Add employee, Make employee).
+     * The user chose the shared Welcome@123 (2027-01-02); they must change it at first sign-in.
+     * "Reset password" on a profile still gives a one-off password.
+     */
+    public static function newEmployeePassword(): string
+    {
+        return self::DEFAULT_PASSWORD;
+    }
+
     /** A one-off starting password HR can read out or send, e.g. "Kite-4827-Moon". Easy to type on a phone. */
     public static function temporaryPassword(): string
     {

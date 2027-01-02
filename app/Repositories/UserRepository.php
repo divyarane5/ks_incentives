@@ -44,6 +44,11 @@ class UserRepository implements UserRepositoryInterface
             $query->where('users.employment_status', $filters['employment_status']);
         }
 
+        // "New joiners" tile: joined this month or the 2 months before (same rule as the tile's count).
+        if (!empty($filters['joined_recent'])) {
+            $query->where('users.joining_date', '>=', now()->startOfMonth()->subMonths(2)->toDateString());
+        }
+
         if (!empty($filters['business_unit_id'])) {
             $query->where('users.business_unit_id', $filters['business_unit_id']);
         }

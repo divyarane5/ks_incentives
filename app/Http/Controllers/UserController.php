@@ -48,7 +48,8 @@ class UserController extends Controller
                 'status',
                 'employment_status',
                 'business_unit_id',
-                'reporting_manager_id'
+                'reporting_manager_id',
+                'joined_recent'
             ]));
 
             $users = $this->userRepository->getUsers($filters);
@@ -256,7 +257,7 @@ class UserController extends Controller
             return redirect()->back()->withErrors($errors)->withInput();
         }
         $request->validate(self::uploadRules(), self::uploadMessages());
-        $tempPassword = \App\Support\AccountAccess::temporaryPassword();
+        $tempPassword = \App\Support\AccountAccess::newEmployeePassword();
 
         $newUser = DB::transaction(function() use ($request, $tempPassword) {
 
