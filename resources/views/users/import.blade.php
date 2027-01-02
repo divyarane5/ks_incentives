@@ -89,6 +89,12 @@
             $upd = $pc->where('kind', 'updated');
             $same = $pc->where('kind', 'unchanged');
             $keyCount = $upd->filter(fn ($c) => collect($c['fields'])->contains(fn ($f) => $f[2]))->count();
+            $groups = \App\Imports\ImportUser::KEY_GROUPS;
+            $groupCounts = [];
+            foreach ($groups as $g => $def) {
+                $groupCounts[$g] = $upd->filter(fn ($c) => collect($c['fields'])->contains(fn ($f, $k) => $f[2] === $g && $k !== 'probation_period_days'))->count();
+            }
+            $missing = $preview['missing_managers'] ?? [];
             $label = fn ($f) => [
                 'name' => 'Name', 'title' => 'Title', 'first_name' => 'First name', 'middle_name' => 'Middle name', 'last_name' => 'Last name',
                 'gender' => 'Gender', 'status' => 'Status', 'employment_status' => 'Probation / confirmed', 'official_contact' => 'Official phone',
@@ -122,6 +128,10 @@
             .ip-diff .old { color: #9a3412; text-decoration: line-through; text-decoration-color: #f0a58a; }
             .ip-diff .new { color: #14532d; font-weight: 600; }
             .ip-diff tr.key td:first-child { color: #8a4b00; font-weight: 700; }
+            .ip-mgr { display: grid; grid-template-columns: 1fr 1.2fr; gap: 10px; align-items: center; padding: 9px 14px; border-top: 1px solid var(--kp-line); font-size: .88rem; }
+            .ip-mgr .m { font-size: .75rem; color: var(--kp-muted); }
+            @media (max-width: 575px) { .ip-mgr { grid-template-columns: 1fr; } }
+            .ip-groups td { padding: 8px 14px; }
             .ip-sticky { position: sticky; bottom: 0; background: #fff; border-top: 1px solid var(--kp-line); padding: 12px 14px; border-radius: 0 0 12px 12px; }
         </style>
 
@@ -131,13 +141,56 @@
             <div class="kp-fact"><div class="l">New people</div><div class="v">{{ $new->count() }}</div></div>
             <div class="kp-fact"><div class="l">Updated</div><div class="v">{{ $upd->count() }}</div><div class="s">{{ $keyCount }} with key changes</div></div>
             <div class="kp-fact"><div class="l">No change</div><div class="v">{{ $same->count() }}</div></div>
-            <div class="kp-fact"><div class="l">To check</div><div class="v">{{ count($preview['errors']) }}</div><div class="s">not saved as asked</div></div>
+            <div class="kp-fact"><div class="l">To check</div><div class="v">{{ count($preview['errors']) }}</div><div class="s">{{ count($missing) }} managers not found</div></div>
         </div>
 
-        @if($preview['errors'])
+        <form action="{{ route('user.import') }}" method="POST" id="ipForm">
+        @csrf
+        <input type="hidden" name="step" value="confirm">
+        <input type="hidden" name="token" value="{{ $preview['token'] }}">
+
+        @if($upd->count())
+            <section class="kp-panel" style="border-color:var(--kp-gold)">
+                <div class="kp-panel-h"><h2><i class="bx bx-key"></i>Key changes: choose what to apply</h2></div>
+                <div style="padding:8px 14px 0;font-size:.82rem;color:var(--kp-muted)">These feed team costing and incentives. Untick a line to keep RealtySuite's current values for it (the other changes still save). "Show" lists only those people below. For people who are not Active, CTC and manager are never changed.</div>
+                <table class="table table-sm align-middle mb-0 ip-groups">
+                    @foreach($groups as $g => $def)
+                        <tr>
+                            <td style="width:36px"><input type="checkbox" class="form-check-input" name="apply_keys[]" value="{{ $g }}" id="ak-{{ $g }}" checked></td>
+                            <td><label for="ak-{{ $g }}" style="font-weight:600">{{ $def['label'] }}</label></td>
+                            <td class="text-end" style="white-space:nowrap">{{ $groupCounts[$g] }} {{ \Illuminate\Support\Str::plural('person', $groupCounts[$g]) }}</td>
+                            <td class="text-end" style="width:70px">@if($groupCounts[$g])<button type="button" class="btn btn-sm btn-kp-ghost ip-show" data-g="{{ $g }}">Show</button>@endif</td>
+                        </tr>
+                    @endforeach
+                </table>
+            </section>
+        @endif
+
+        @if($missing)
+            <section class="kp-panel">
+                <div class="kp-panel-h"><h2><i class="bx bx-user-pin"></i>Managers not found · {{ count($missing) }}</h2></div>
+                <div style="padding:8px 14px;font-size:.82rem;color:var(--kp-muted)">The sheet's manager name didn't match anyone exactly. Pick the right person (close matches are listed; where there is only one, it is already picked, so check it) or leave it blank and set it later on KeyHR &gt; Manager history.</div>
+                @foreach($missing as $i => $m)
+                    <div class="ip-mgr">
+                        <div><b>{{ $m['raw'] }}</b><div class="m">{{ count($m['codes']) }} {{ \Illuminate\Support\Str::plural('person', count($m['codes'])) }}: {{ implode(', ', array_slice($m['codes'], 0, 6)) }}{{ count($m['codes']) > 6 ? '…' : '' }}</div></div>
+                        <div>
+                            <input type="hidden" name="manager_raw[{{ $i }}]" value="{{ $m['raw'] }}">
+                            <select name="manager_pick[{{ $i }}]" class="form-select form-select-sm">
+                                <option value="">Leave blank</option>
+                                @foreach($m['suggest'] as $sg)<option value="{{ $sg['id'] }}" @selected(count($m['suggest']) === 1)>{{ $sg['label'] }}</option>@endforeach
+                            </select>
+                            @unless($m['suggest'])<div class="m">No close match.</div>@endunless
+                        </div>
+                    </div>
+                @endforeach
+            </section>
+        @endif
+
+        <?php $otherErrors = array_values(array_filter($preview['errors'], fn ($e) => ! str_starts_with($e, 'Reporting manager "'))); ?>
+        @if($otherErrors)
             <div class="kp-note warn"><i class="bx bx-error"></i>
-                <div><b>{{ count($preview['errors']) }} {{ \Illuminate\Support\Str::plural('thing', count($preview['errors'])) }} to check</b> (these rows or fields are skipped, the rest still saves)
-                <ul>@foreach($preview['errors'] as $error)<li>{{ $error }}</li>@endforeach</ul></div>
+                <div><b>{{ count($otherErrors) }} {{ \Illuminate\Support\Str::plural('thing', count($otherErrors)) }} to check</b> (these rows or fields are skipped, the rest still saves)
+                <ul>@foreach($otherErrors as $error)<li>{{ $error }}</li>@endforeach</ul></div>
             </div>
         @endif
 
@@ -164,9 +217,10 @@
                 <div class="kp-panel-h"><h2><i class="bx bx-edit"></i>Changes for people already here · {{ $upd->count() }}</h2>
                     <button type="button" class="btn btn-sm btn-kp-ghost" id="ipOpenAll">Open all</button></div>
                 <div style="padding:8px 14px;font-size:.82rem;color:var(--kp-muted)">Only filled cells that differ are listed. What people edit themselves (phone, personal email, addresses, emergency contact, DOB, blood group...) is only filled in where it is blank. <span class="ip-key">KEY</span> = joining/leaving date, status, manager or salary: these feed team costing and incentives.</div>
+                <div id="ipFilterNote" class="kp-note" style="display:none;padding:6px 14px;font-size:.82rem">Showing only: <b id="ipFilterName"></b> · <a href="#" id="ipFilterClear">show everyone</a></div>
                 @foreach($upd as $c)
                     <?php $hasKey = collect($c['fields'])->contains(fn ($f) => $f[2]); ?>
-                    <details class="ip-person">
+                    <details class="ip-person" data-groups="{{ collect($c['fields'])->pluck(2)->filter()->unique()->implode(' ') }}">
                         <summary><span class="c">{{ $c['code'] }}</span><span class="n">{{ $c['name'] }}</span>
                             @if($hasKey)<span class="ip-key">KEY</span>@endif
                             <span class="m">{{ count($c['fields']) }} {{ \Illuminate\Support\Str::plural('change', count($c['fields'])) }}</span></summary>
@@ -181,29 +235,38 @@
             </section>
         @endif
 
-        <section class="kp-panel" style="border-color:var(--kp-gold)">
+        <section class="kp-panel ip-sticky-wrap" style="border-color:var(--kp-gold)">
             <div class="kp-panel-b">
-                <form action="{{ route('user.import') }}" method="POST">
-                    @csrf
-                    <input type="hidden" name="step" value="confirm">
-                    <input type="hidden" name="token" value="{{ $preview['token'] }}">
-                    <label class="d-flex gap-2 align-items-start mb-2" style="font-size:.9rem">
-                        <input type="checkbox" name="apply_key_fields" value="1" class="form-check-input mt-1" checked>
-                        <span><b>Also apply the KEY changes</b> (joining and leaving dates, status, reporting manager, CTC and salary split). Untick to keep RealtySuite's current values for these and change only the rest.</span>
-                    </label>
-                    <div style="font-size:.8rem;color:var(--kp-muted);margin-bottom:10px">A manager change is saved from today. If someone moved earlier, set the real date on KeyHR &gt; Manager history afterwards. A CTC change adds a salary history line from the month in the sheet's CTC column heading. The salary register is not touched. New people start on Welcome@123. The old values of everyone changed are kept on the server.</div>
-                    <div class="d-flex gap-2 flex-wrap">
-                        <button class="btn btn-primary"><i class="bx bx-check"></i> Save these changes</button>
-                        <a href="{{ route('user.import.form') }}" class="btn btn-outline-secondary">Cancel</a>
-                    </div>
-                </form>
+                <div style="font-size:.8rem;color:var(--kp-muted);margin-bottom:10px">A manager change is saved from today: if someone moved earlier, set the real date on KeyHR &gt; Manager history afterwards. A CTC change adds a salary history line from the month in the sheet's CTC heading. The salary register is not touched. New people start on Welcome@123. The old values of everyone changed are kept on the server.</div>
+                <div class="d-flex gap-2 flex-wrap">
+                    <button class="btn btn-primary"><i class="bx bx-check"></i> Save these changes</button>
+                    <a href="{{ route('user.import.form') }}" class="btn btn-outline-secondary">Cancel</a>
+                </div>
             </div>
         </section>
+        </form>
         <script>
             document.getElementById('ipOpenAll') && document.getElementById('ipOpenAll').addEventListener('click', function () {
                 var open = this.textContent === 'Open all';
                 document.querySelectorAll('.ip-person').forEach(function (d) { d.open = open; });
                 this.textContent = open ? 'Close all' : 'Open all';
+            });
+            document.querySelectorAll('.ip-show').forEach(function (b) {
+                b.addEventListener('click', function () {
+                    var g = b.dataset.g;
+                    document.querySelectorAll('.ip-person').forEach(function (d) {
+                        var on = (' ' + d.dataset.groups + ' ').indexOf(' ' + g + ' ') >= 0;
+                        d.style.display = on ? '' : 'none'; d.open = on;
+                    });
+                    document.getElementById('ipFilterName').textContent = b.closest('tr').querySelector('label').textContent;
+                    document.getElementById('ipFilterNote').style.display = '';
+                    document.getElementById('ipFilterNote').scrollIntoView({behavior: 'smooth'});
+                });
+            });
+            document.getElementById('ipFilterClear') && document.getElementById('ipFilterClear').addEventListener('click', function (e) {
+                e.preventDefault();
+                document.querySelectorAll('.ip-person').forEach(function (d) { d.style.display = ''; d.open = false; });
+                document.getElementById('ipFilterNote').style.display = 'none';
             });
         </script>
     @endisset

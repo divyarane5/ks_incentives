@@ -1165,8 +1165,15 @@ class UserController extends Controller
             if (! $pending || ! hash_equals($pending['token'], $token) || ! Storage::disk('local')->exists($pending['path'])) {
                 return redirect()->route('user.import.form')->with('error', 'That check has expired. Please upload the file again.');
             }
-            $apply = $request->boolean('apply_key_fields');
-            $import = new ImportUser(false, $apply);
+            $apply = array_values(array_intersect((array) $request->input('apply_keys', []), array_keys(ImportUser::KEY_GROUPS)));
+            $picks = [];
+            foreach ((array) $request->input('manager_raw', []) as $i => $raw) {
+                $id = (int) ($request->input('manager_pick')[$i] ?? 0);
+                if ($id && User::whereKey($id)->exists()) {
+                    $picks[mb_strtolower(trim(preg_replace('/\s+/', ' ', (string) $raw)))] = $id;
+                }
+            }
+            $import = new ImportUser(false, $apply, $picks);
             try {
                 DB::beginTransaction();
                 Excel::import($import, Storage::disk('local')->path($pending['path']));
@@ -1207,7 +1214,7 @@ class UserController extends Controller
         $token = Str::random(40);
         $path = $file->storeAs($dir, 'pending-'.$token.'.'.$file->getClientOriginalExtension(), 'local');
 
-        $import = new ImportUser(true, true);
+        $import = new ImportUser(true);
         $started = microtime(true);
         try {
             DB::beginTransaction();
@@ -1228,6 +1235,7 @@ class UserController extends Controller
                 'file' => $file->getClientOriginalName(),
                 'changes' => $import->getChanges(),
                 'errors' => $import->getErrors(),
+                'missing_managers' => $import->getMissingManagers(),
                 'seconds' => round(microtime(true) - $started, 1),
             ],
         ]);

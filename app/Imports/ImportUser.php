@@ -26,8 +26,8 @@ use Spatie\Permission\Models\Role;
  * Rules for people already in RealtySuite:
  *  - an empty cell or a missing column never wipes a saved value;
  *  - fields people edit themselves (KeyMe > My details) are only filled when blank;
- *  - key fields (joining/leaving date, status, manager, CTC and salary split) change only when
- *    $applyKeyFields is on;
+ *  - key fields (status, joining/leaving date, exit details, manager, CTC and salary split) change
+ *    only for the groups HR keeps ticked; for people who are not Active, CTC and manager never change;
  *  - Admin / Superadmin roles are never given, and roles are never created.
  * Codes that appear more than once: if every row is the same person (same PAN, Aadhaar or name),
  * the row with the latest joining date is used (a rejoinee); otherwise the code is skipped.
@@ -37,13 +37,20 @@ use Spatie\Permission\Models\Role;
  */
 class ImportUser implements ToCollection
 {
-    /** Changed only when HR ticks "also apply key fields". */
-    public const KEY_FIELDS = [
-        'joining_date', 'leaving_date', 'status', 'exit_status', 'reason_for_leaving', 'fnf_status',
-        'current_ctc', 'annual_ctc', 'monthly_basic', 'monthly_hra', 'special_allowance', 'conveyance_allowance',
-        'medical_reimbursement', 'professional_tax', 'pf_employer', 'pf_employee', 'net_deductions', 'net_salary',
-        'probation_period_days',
+    /** Key fields, in groups HR can apply or keep one by one on the check page. */
+    public const KEY_GROUPS = [
+        'status' => ['label' => 'Status', 'fields' => ['status']],
+        'joining_date' => ['label' => 'Joining date', 'fields' => ['joining_date', 'probation_period_days']],
+        'leaving_date' => ['label' => 'Leaving date', 'fields' => ['leaving_date']],
+        'exit' => ['label' => 'Exit details', 'fields' => ['exit_status', 'reason_for_leaving', 'fnf_status']],
+        'reporting_manager' => ['label' => 'Reporting manager', 'fields' => ['reporting_manager']],
+        'ctc' => ['label' => 'CTC and salary split', 'fields' => ['current_ctc', 'annual_ctc', 'monthly_basic', 'monthly_hra',
+            'special_allowance', 'conveyance_allowance', 'medical_reimbursement', 'professional_tax', 'pf_employer',
+            'pf_employee', 'net_deductions', 'net_salary']],
     ];
+
+    /** Shown but not counted (worked out from other fields). */
+    private const QUIET = ['probation_period_days', 'email'];
 
     private const MONEY = [
         'current_ctc', 'annual_ctc', 'monthly_basic', 'monthly_hra', 'special_allowance', 'conveyance_allowance',
@@ -63,7 +70,13 @@ class ImportUser implements ToCollection
     ];
 
     private bool $dryRun;
-    private bool $applyKeyFields;
+    /** Key groups to apply, e.g. ['status', 'ctc']. */
+    private array $applyKeys;
+    /** Manager text from the sheet (lowercase) => user id that HR picked on the check page. */
+    private array $managerPicks;
+    /** Managers not found: key => [raw, codes[], suggestions[]]. */
+    private array $missingManagers = [];
+    private ?Collection $people = null;
 
     private int $successCount = 0;
     private array $errors = [];
@@ -79,10 +92,25 @@ class ImportUser implements ToCollection
     private ?string $ctcFrom = null;
     private array $rolesByKey = [];
 
-    public function __construct(bool $dryRun = false, bool $applyKeyFields = true)
+    public function __construct(bool $dryRun = false, ?array $applyKeys = null, array $managerPicks = [])
     {
         $this->dryRun = $dryRun;
-        $this->applyKeyFields = $applyKeyFields;
+        $this->applyKeys = $applyKeys ?? array_keys(self::KEY_GROUPS);
+        $this->managerPicks = array_change_key_case(array_filter($managerPicks), CASE_LOWER);
+    }
+
+    public static function keyGroupOf(string $field): ?string
+    {
+        foreach (self::KEY_GROUPS as $g => $def) {
+            if (in_array($field, $def['fields'], true)) return $g;
+        }
+        return null;
+    }
+
+    private function applies(string $field): bool
+    {
+        $g = self::keyGroupOf($field);
+        return $g === null || in_array($g, $this->applyKeys, true);
     }
 
     public function collection(Collection $rows): void
@@ -312,7 +340,7 @@ class ImportUser implements ToCollection
                 'code' => $code, 'name' => $user->name, 'login' => $code, 'password' => AccountAccess::newEmployeePassword(),
                 'phone' => \App\Support\PeopleFormat::intlPhone($user->personal_contact ?: $user->official_contact),
             ];
-            if (! empty($data['annual_ctc'])) {
+            if (! empty($data['annual_ctc']) && strcasecmp((string) $user->status, 'Active') === 0) {
                 $this->salaryHistory($user, $user->joining_date ?: now()->toDateString(), 'Joining (Excel upload)');
             }
             $this->changes[$code] = ['code' => $code, 'name' => $user->name, 'kind' => 'new', 'status' => $user->status,
@@ -324,9 +352,18 @@ class ImportUser implements ToCollection
                 $current = $user->getAttribute($f);
                 if (in_array($f, $selfEdited, true) && $current !== null && trim((string) $current) !== '') {
                     unset($data[$f]);              // live wins on what people edit themselves
-                } elseif (! $this->applyKeyFields && in_array($f, self::KEY_FIELDS, true)) {
-                    if ($this->differs($current, $v, $f)) $held[$f] = [$this->show($current, $f), $this->show($v, $f)];
+                } elseif (! $this->applies($f)) {
                     unset($data[$f]);
+                }
+            }
+            // People who have left (after this upload): their salary and manager stay as they are.
+            $endStatus = $data['status'] ?? $user->status;
+            $leaver = strcasecmp(trim((string) $endStatus), 'Active') !== 0;
+            if ($leaver) {
+                $dropped = array_intersect_key($data, array_flip(self::KEY_GROUPS['ctc']['fields']));
+                foreach ($dropped as $f => $v) unset($data[$f]);
+                if ($dropped && collect($dropped)->contains(fn ($v, $f) => $this->differs($user->getAttribute($f), $v, $f))) {
+                    $notes[] = 'Not Active, so CTC and salary split are left as they are.';
                 }
             }
             $user->fill(array_intersect_key($data, array_flip($user->getFillable())));
@@ -340,7 +377,7 @@ class ImportUser implements ToCollection
                     $user->setAttribute($f, $old);
                     continue;
                 }
-                $fields[$f] = [$this->show($old, $f), $this->show($v, $f), in_array($f, self::KEY_FIELDS, true)];
+                $fields[$f] = [$this->show($old, $f), $this->show($v, $f), self::keyGroupOf($f)];
                 $this->backup[$code][$f] = $old;
             }
             $ctcChanged = $user->isDirty('annual_ctc');
@@ -355,8 +392,9 @@ class ImportUser implements ToCollection
                 $this->salaryHistory($user, $from, 'Excel upload');
                 $notes[] = 'Salary history: new CTC from '.\Carbon\Carbon::parse($from)->format('j M Y').'.';
             }
-            $this->changes[$code] = ['code' => $code, 'name' => $user->name, 'kind' => $fields ? 'updated' : 'unchanged',
-                'fields' => $fields, 'held' => $held, 'notes' => $notes];
+            $counted = array_diff_key($fields, array_flip(self::QUIET));
+            $this->changes[$code] = ['code' => $code, 'name' => $user->name, 'kind' => $counted ? 'updated' : 'unchanged',
+                'fields' => $fields, 'notes' => $notes, 'leaver' => $leaver];
         }
 
         // Role: only roles that already exist; Admin / Superadmin are never given by an upload.
@@ -373,7 +411,7 @@ class ImportUser implements ToCollection
                 $user->role_id = $role->id;
                 $user->saveQuietly();
                 if (! $isNew) {
-                    $this->changes[$code]['fields']['role'] = [$old ?: '—', $role->name, false];
+                    $this->changes[$code]['fields']['role'] = [$old ?: '—', $role->name, null];
                     $this->changes[$code]['kind'] = 'updated';
                     $this->backup[$code]['role'] = $old;
                 }
@@ -381,7 +419,8 @@ class ImportUser implements ToCollection
         }
 
         if ($has('reporting_manager')) {
-            $this->managerMap[] = ['user_id' => $user->id, 'code' => $code, 'raw' => trim($rec['reporting_manager']), 'row' => $rec['_row'], 'new' => $isNew];
+            $this->managerMap[] = ['user_id' => $user->id, 'code' => $code, 'raw' => trim($rec['reporting_manager']), 'row' => $rec['_row'], 'new' => $isNew,
+                'leaver' => strcasecmp((string) $user->status, 'Active') !== 0];
         }
         $this->userMap[strtolower($code)] = $user->id;
         $this->successCount++;
@@ -389,21 +428,26 @@ class ImportUser implements ToCollection
 
     private function assignManagers(): void
     {
-        $names = [];   // cache: raw manager text => id
+        $names = [];   // cache: manager text => id
         foreach ($this->managerMap as $map) {
             $raw = $map['raw'];
-            $k = strtolower($raw);
+            $k = mb_strtolower(trim(preg_replace('/\s+/', ' ', $raw)));
             if (! array_key_exists($k, $names)) {
-                $id = $this->userMap[$k] ?? null;                                   // a code in the file
+                $id = isset($this->managerPicks[$k]) ? (int) $this->managerPicks[$k] : null;   // HR picked on the check page
+                $id = $id ?: ($this->userMap[$k] ?? null);                                     // a code in the file
                 if (! $id && ($codeInFile = $this->nameMap[$this->normalizeName($this->cleanName($raw))] ?? null)) {
-                    $id = $this->userMap[strtolower($codeInFile)] ?? null;          // a name in the file
+                    $id = $this->userMap[strtolower($codeInFile)] ?? null;                      // a name in the file
                 }
                 $names[$k] = $id ?: $this->findManager($this->cleanName($raw), 0);
             }
             $managerId = $names[$k];
-            $who = "Row {$map['row']} ({$map['code']})";
-            if (! $managerId || (int) $managerId === (int) $map['user_id']) {
-                $this->errors[] = "{$who}: reporting manager \"{$raw}\" not found, or more than one person has that name. Set the manager on KeyHR > Manager history.";
+            if (! $managerId) {
+                $this->missingManagers[$k] ??= ['raw' => $raw, 'codes' => [], 'suggest' => $this->suggestManagers($raw)];
+                $this->missingManagers[$k]['codes'][] = $map['code'];
+                continue;
+            }
+            if ((int) $managerId === (int) $map['user_id']) {
+                $this->errors[] = "Row {$map['row']} ({$map['code']}): reporting manager \"{$raw}\" is this same person; manager not set.";
                 continue;
             }
             $user = User::find($map['user_id']);
@@ -412,8 +456,10 @@ class ImportUser implements ToCollection
             }
             $oldName = $user->reporting_manager_id ? optional(User::find($user->reporting_manager_id))->name : null;
             $newName = optional(User::find($managerId))->name;
-            if (! $map['new'] && ! $this->applyKeyFields) {
-                $this->changes[$map['code']]['held']['reporting_manager'] = [$oldName ?: '—', $newName];
+            if (! $map['new'] && ($map['leaver'] || ! in_array('reporting_manager', $this->applyKeys, true))) {
+                if ($map['leaver']) {
+                    $this->changes[$map['code']]['notes'][] = "Not Active, so the manager is not changed (now: ".($oldName ?: 'none').", sheet: {$newName}).";
+                }
                 continue;
             }
             $user->reporting_manager_id = $managerId;
@@ -424,13 +470,56 @@ class ImportUser implements ToCollection
                 'Excel import'
             );
             if (! $map['new']) {
-                $this->changes[$map['code']]['fields']['reporting_manager'] = [$oldName ?: '—', $newName, true];
+                $this->changes[$map['code']]['fields']['reporting_manager'] = [$oldName ?: '—', $newName, 'reporting_manager'];
                 $this->changes[$map['code']]['kind'] = 'updated';
                 $this->backup[$map['code']]['reporting_manager_id'] = $user->getOriginal('reporting_manager_id');
             } else {
                 $this->changes[$map['code']]['manager'] = $newName;
             }
         }
+
+        foreach ($this->missingManagers as $m) {
+            $n = count($m['codes']);
+            $this->errors[] = "Reporting manager \"{$m['raw']}\" not found for {$n} ".($n === 1 ? 'person' : 'people').' ('.implode(', ', array_slice($m['codes'], 0, 8)).($n > 8 ? '…' : '').'). Pick the right person below, or set it later on KeyHR > Manager history.';
+        }
+    }
+
+    /** Up to 4 people whose name is close to the sheet's text ("Shaibaaz Qureshi" -> "Shaibaz Qureshi", "Abrar" -> "Habib Miya / Abrar Quazi"). */
+    private function suggestManagers(string $raw): array
+    {
+        $this->people ??= User::query()->get(['id', 'employee_code', 'name', 'status'])
+            ->map(fn ($u) => ['id' => $u->id, 'code' => $u->employee_code, 'name' => (string) $u->name, 'status' => $u->status,
+                'tokens' => preg_split('/[^a-z]+/', strtolower((string) $u->name), -1, PREG_SPLIT_NO_EMPTY)]);
+
+        $parts = array_filter(array_map(fn ($p) => $this->cleanName(preg_replace('/^(sales|team)\s*-\s*/i', '', $p)), preg_split('#/|,|&#', $raw)));
+        $scores = [];
+        foreach ($parts as $part) {
+            $want = preg_split('/[^a-z]+/', strtolower($part), -1, PREG_SPLIT_NO_EMPTY);
+            if (! $want) continue;
+            foreach ($this->people as $p) {
+                if (! $p['tokens']) continue;
+                $hit = 0;
+                foreach ($want as $w) {
+                    $best = 0;
+                    foreach ($p['tokens'] as $t) {
+                        if ($t === $w) { $best = 1; break; }
+                        $len = max(strlen($t), strlen($w));
+                        if ($len >= 4) $best = max($best, 1 - levenshtein($t, $w) / $len);
+                    }
+                    $hit += $best;
+                }
+                $score = $hit / count($want);
+                if ($score >= 0.75) {
+                    $score += strcasecmp((string) $p['status'], 'Active') === 0 ? 0.05 : 0;
+                    $scores[$p['id']] = max($scores[$p['id']] ?? 0, $score);
+                }
+            }
+        }
+        arsort($scores);
+        return collect(array_slice($scores, 0, 4, true))->map(function ($score, $id) {
+            $p = $this->people->firstWhere('id', $id);
+            return ['id' => $id, 'label' => trim(($p['code'] ? $p['code'].' · ' : '').$p['name'].(strcasecmp((string) $p['status'], 'Active') === 0 ? '' : ' ('.$p['status'].')'))];
+        })->values()->all();
     }
 
     private function salaryHistory(User $user, $from, string $reason): void
@@ -598,9 +687,14 @@ class ImportUser implements ToCollection
             return ($old ? substr((string) (is_object($old) ? $old->format('Y-m-d') : $old), 0, 10) : null) !== ($new ?: null);
         }
         if (in_array($field, self::MONEY, true) || in_array($field, ['age', 'probation_period_days', 'pf_status'], true)) {
-            return (float) $old !== (float) $new || ($old === null) !== ($new === null);
+            return round((float) $old, 2) !== round((float) $new, 2);    // blank and 0 are the same
         }
-        return trim((string) $old) !== trim((string) $new);
+        if (in_array($field, ['official_contact', 'personal_contact', 'emergency_contact_number', 'aadhar_no', 'bank_account_number'], true)) {
+            $d = fn ($v) => substr(preg_replace('/\D+/', '', (string) $v), -12);
+            return $d($old) !== $d($new);
+        }
+        $t = fn ($v) => mb_strtolower(trim(preg_replace('/\s+/', ' ', (string) $v)));
+        return $t($old) !== $t($new);
     }
 
     private function show($v, string $field): string
@@ -719,4 +813,5 @@ class ImportUser implements ToCollection
     public function getNewLogins() { return $this->newLogins; }
     public function getChanges() { return array_values($this->changes); }
     public function getBackup() { return $this->backup; }
+    public function getMissingManagers() { return array_values($this->missingManagers); }
 }
