@@ -185,7 +185,7 @@ class ImportUser implements ToCollection
                     $roleName = trim($row['role']);
                     if (in_array(strtolower($roleName), array_map('strtolower', [config('roles.SUPER_ADMIN'), config('roles.ADMIN')]), true)
                         && ! (isSuperAdmin() || isAdmin())) {
-                        $this->errors[] = "Row ".($index + 2).": only an Admin can give the {$roleName} role; role not changed.";
+                        $this->errors[] = "Row ".($index + 1)." ({$row['employee_code']}): only an Admin can give the {$roleName} role; role not changed.";
                         $roleName = null;
                     }
                 }
@@ -202,7 +202,7 @@ class ImportUser implements ToCollection
                         'user_id' => $user->id,
                         'manager_name' => $this->normalizeName($row['reporting_manager']),
                         'raw_name' => trim($row['reporting_manager']),
-                        'row' => $index + 2,
+                        'row' => ($index + 1).' ('.$user->employee_code.($user->name ? ', '.$user->name : '').')',
                     ];
                 }
 
@@ -213,7 +213,7 @@ class ImportUser implements ToCollection
                 $this->successCount++;
 
             } catch (\Throwable $e) {
-                $this->errors[] = "Row " . ($index + 2) . ": " . $e->getMessage();
+                $this->errors[] = "Row " . ($index + 1) . ": " . $e->getMessage();
             }
         }
 
@@ -249,7 +249,7 @@ class ImportUser implements ToCollection
         }
 
         foreach ($this->managerMap as $map) {
-            $this->errors[] = "Row {$map['row']}: reporting manager \"{$map['raw_name']}\" not found (or more than one match); manager not set.";
+            $this->errors[] = "Row {$map['row']}: reporting manager \"{$map['raw_name']}\" not found, or more than one person has that name. Set the manager on KeyHR > Manager history.";
         }
     }
 
