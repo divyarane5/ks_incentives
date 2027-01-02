@@ -34,6 +34,7 @@ class PasswordController extends Controller
         }
 
         $user->password = Hash::make($request->new_password);
+        \App\Support\AccountAccess::clearMustChange($user);
         $user->save();
 
         $request->session()->put('pw_default', false);

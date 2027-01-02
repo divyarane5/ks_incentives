@@ -18,6 +18,15 @@ if (!function_exists('validateUserForm')) {
             }
         }
 
+        foreach (['first_name' => 'First name', 'middle_name' => 'Middle name', 'last_name' => 'Last name'] as $field => $label) {
+            if ($request->filled($field) && ! preg_match("/^[\\pL\\s.'\\-]+$/u", (string) $request->$field)) {
+                $errors[$field] = "$label can only have letters, spaces, dots, hyphens and apostrophes.";
+            }
+        }
+        if ($request->filled('official_email') && ! filter_var(trim($request->official_email), FILTER_VALIDATE_EMAIL)) {
+            $errors['official_email'] = 'Official email is not a valid email address.';
+        }
+
         // Employee ID and official email sign people in, so they must be unique.
         if ($request->filled('employee_code')
             && \App\Models\User::whereRaw('UPPER(TRIM(employee_code)) = ?', [strtoupper(trim($request->employee_code))])->exists()) {

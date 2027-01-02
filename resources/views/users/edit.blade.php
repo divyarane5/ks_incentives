@@ -194,7 +194,7 @@
                     <select name="role_id" class="form-select {{ $err('role_id') }}" required>
                         <option value="">Select role</option>
                         @foreach($roles as $role)
-                            <option value="{{ $role->id }}" {{ $v('role_id') == $role->id ? 'selected' : '' }}>{{ $role->name }}</option>
+                            <option value="{{ $role->id }}" {{ old('role_id', $user->role_id ?: $user->roles->first()?->id) == $role->id ? 'selected' : '' }}>{{ $role->name }}</option>
                         @endforeach
                     </select>
                     @error('role_id')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror

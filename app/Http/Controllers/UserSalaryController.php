@@ -114,10 +114,27 @@ class UserSalaryController extends Controller
     public function store(Request $request, $userId)
     {
         $user = User::findOrFail($userId);
+        $request->validate([
+            'financial_year' => ['required', 'regex:/^\d{4}-\d{2}$/'],
+            'salary' => 'required|array',
+            'salary.*.*.salary_credited' => 'nullable|numeric|min:0|max:10000000',
+            'salary.*.*.pt' => 'nullable|numeric|min:0|max:100000',
+            'salary.*.*.pf' => 'nullable|numeric|min:0|max:1000000',
+            'salary.*.*.tds' => 'nullable|numeric|min:0|max:10000000',
+            'salary.*.*.extra_deduction' => 'nullable|numeric|min:0|max:10000000',
+            'salary.*.*.remarks' => 'nullable|string|max:500',
+        ], [
+            'salary.*.*.*.numeric' => 'Amounts must be numbers.',
+            'salary.*.*.*.min' => 'Amounts can\'t be negative.',
+        ]);
 
         foreach ($request->salary as $year => $months) {
 
-            foreach ($months as $month => $data) {
+            foreach ((array) $months as $month => $data) {
+                $month = (int) $month;
+                if ($month < 1 || $month > 12) {
+                    continue;
+                }
 
                 $credited = $data['salary_credited'] ?? 0;
 
@@ -167,7 +184,7 @@ class UserSalaryController extends Controller
                         'professional_tax' => $pt,
                         'pf_amount' => $pf,
                         'extra_deduction' => $lop,
-                        'tds' => $data['tds'] ?? 0,   // ✅ IMPORTANT
+                        'tds' => $tds,
                         'system_net_salary' => $standardNet,
                         'salary_credited' => $credited,
                         'total_employee_cost' => $totalCost,

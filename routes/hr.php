@@ -40,6 +40,7 @@ Route::middleware('auth')->group(function () {
         Route::get('dashboard', [HrDashboardController::class, 'index'])->name('hr.dashboard');
         Route::get('leave', [LeaveController::class, 'hr'])->name('leave.hr');
         Route::post('leave/adjust', [LeaveController::class, 'adjust'])->name('leave.adjust');
+        Route::post('leave/carry-forward', [LeaveController::class, 'carryForward'])->name('leave.carry');
         Route::get('leave-setup', [LeaveController::class, 'setup'])->name('leave.setup');
         Route::post('leave-types/{type?}', [LeaveController::class, 'saveType'])->name('leave.type.save');
         Route::post('holidays', [LeaveController::class, 'saveHoliday'])->name('leave.holiday.save');

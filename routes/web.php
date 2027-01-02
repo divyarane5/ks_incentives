@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\Route;
 |
 */
 
-Auth::routes(['reset' => false]);
+// No self sign-up: HR adds every employee (the old /register page is switched off).
+Auth::routes(['reset' => false, 'register' => false]);
 
 // Forgot password: a 6-digit code to the official email (replaces the old reset-link emails).
 Route::get('password/reset', [App\Http\Controllers\Auth\PasswordOtpController::class, 'request'])->name('password.request');
@@ -101,7 +102,8 @@ Route::get('/card/{slug}', [
     'card'
 ])->name('users.card');
 
-Route::get('/user/{id}/vcf', [
+// Save-contact file for a card. Found by the card's name link, not by a number that can be counted up.
+Route::get('/card/{slug}/vcf', [
     App\Http\Controllers\UserController::class,
     'downloadVcf'
 ])->name('user.vcf');
@@ -144,6 +146,9 @@ Route::group(['middleware' => 'auth'], function () {
     Route::get('/import_users', [App\Http\Controllers\UserController::class, 'showImportForm'])->name('user.import.form');
     Route::post('/import_users', [App\Http\Controllers\UserController::class, 'importUser'])->name('user.import');
     
+    Route::post('users/{user}/reset-password', [App\Http\Controllers\UserController::class, 'resetPassword'])
+        ->name('users.reset-password');
+
     Route::get('users/{user}/salary', [App\Http\Controllers\UserSalaryController::class, 'index'])
     ->name('users.salary.index');
 

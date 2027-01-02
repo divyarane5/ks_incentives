@@ -31,7 +31,7 @@ class UserController extends Controller
     {
         $this->middleware('permission:user-view', ['only' => ['index']]);
         $this->middleware('permission:user-create', ['only' => ['create','store']]);
-        $this->middleware('permission:user-edit', ['only' => ['edit','update']]);
+        $this->middleware('permission:user-edit', ['only' => ['edit','update','resetPassword']]);
         $this->middleware('permission:user-delete', ['only' => ['destroy']]);
         $this->middleware('permission:user-org-tree-view')->only(['orgTree']);
         $this->middleware('permission:user-import')->only(['importUser','showImportForm']);
@@ -200,11 +200,16 @@ class UserController extends Controller
     {
         // ✅ Validate using custom helper
         $errors = validateUserForm($request);
+        if ($roleProblem = $this->roleProblem($request->input('role_id'))) {
+            $errors['role_id'] = $roleProblem;
+        }
         if (!empty($errors)) {
             return redirect()->back()->withErrors($errors)->withInput();
         }
+        $request->validate(self::uploadRules(), self::uploadMessages());
+        $tempPassword = \App\Support\AccountAccess::temporaryPassword();
 
-        $newUser = DB::transaction(function() use ($request) {
+        $newUser = DB::transaction(function() use ($request, $tempPassword) {
 
             // -------------------------
             // Handle file uploads
@@ -223,22 +228,7 @@ class UserController extends Controller
             // -------------------------
             // Calculate salary components
             // -------------------------
-            $annualCtc = floatval($request->annual_ctc ?? 0);
-            $monthlyCtc = $annualCtc / 12;
-
-            $monthly_basic = $monthlyCtc * 0.5;
-            $monthly_hra = $monthly_basic * 0.5;
-            $special_allowance = $monthlyCtc * 0.1;
-            $conveyance_allowance = $monthlyCtc * 0.1;
-            $medical_reimbursement = $monthlyCtc * 0.05;
-
-            $pfEmployer = $request->pf_status == 1 ? 1800 : 0;
-            $pfEmployee = $request->pf_status == 1 ? 1800 : 0;
-            $profTax = 200;
-
-            $deductions = $pfEmployer + $pfEmployee + $profTax;
-
-            $net_salary = $monthlyCtc - $deductions;
+            $pay = \App\Support\SalaryBreakup::make((float) ($request->annual_ctc ?? 0), (int) $request->pf_status === 1, $request->gender);
 
             // -------------------------
             // Create User
@@ -290,32 +280,12 @@ class UserController extends Controller
 
             // Salary & Compensation
             $user->annual_ctc = $request->annual_ctc;
-            $user->current_ctc = $monthlyCtc;
-            $user->monthly_basic = $monthly_basic;
-            $user->monthly_hra = $monthly_hra;
-            $user->special_allowance = $special_allowance;
-            $user->conveyance_allowance = $conveyance_allowance;
-            $user->medical_reimbursement = $medical_reimbursement;
-            $user->professional_tax = $profTax;
-            $user->pf_employer = $pfEmployer;
-            $user->pf_employee = $pfEmployee;
-            $user->net_deductions = $deductions;
-            $user->net_salary = $net_salary;
+            foreach ($pay as $field => $value) {
+                $user->$field = $value;
+            }
 
-            // Statutory & Banking
             // Statutory & Banking
             $user->pf_status = (int) $request->pf_status;
-
-            if ($user->pf_status == 1) {
-
-                $user->pf_employee = 1800;
-                $user->pf_employer = 1800;
-
-            } else {
-
-                $user->pf_employee = 0;
-                $user->pf_employer = 0;
-            }
             $user->pf_joining_date = $request->pf_joining_date;
             $user->uan_number = $request->uan_number;
             $user->bank_name = $request->bank_name;
@@ -352,8 +322,11 @@ class UserController extends Controller
             $user->company_phone = $request->company_phone;
             $user->company_sim = $request->company_sim;
 
-            // Default password
-            $user->password = \Hash::make('Welcome@123');
+            // A one-off starting password (shown to HR once); they must change it after signing in.
+            $user->password = \Hash::make($tempPassword);
+            if (\Schema::hasColumn('users', 'must_change_password')) {
+                $user->must_change_password = true;
+            }
 
             $user->save();
 
@@ -411,11 +384,12 @@ class UserController extends Controller
             if($user->leaving_date){
                 \App\Models\EmployeeExitHistory::create([
                     'user_id' => $user->id,
-                    'leaving_date' => $user->leaving_date,
-                    'notice_period_days' => $user->notice_period_days,
-                    'exit_status' => $user->exit_status,
-                    'reason_for_leaving' => $user->reason_for_leaving,
-                    'created_by' => auth()->id(),
+                    'exit_date' => $user->leaving_date,
+                    'exit_type' => $user->exit_status,
+                    'exit_reason' => $user->reason_for_leaving,
+                    'remarks' => $user->notice_period_days ? 'Notice Period: '.$user->notice_period_days.' days' : null,
+                    'approved_by' => auth()->id(),
+                    'is_rehirable' => 1,
                 ]);
             }
 
@@ -423,7 +397,8 @@ class UserController extends Controller
         }); // End Transaction
 
         return redirect()->route('users.show', $newUser->id)
-            ->with('success', $newUser->name.' added. They sign in with their employee code or official email and the password Welcome@123, and are asked to change it.');
+            ->with('success', e($newUser->name).' added.')
+            ->with('temp_password', ['name' => $newUser->name, 'login' => $newUser->employee_code ?: $newUser->email, 'password' => $tempPassword]);
     }
 
 
@@ -461,6 +436,10 @@ class UserController extends Controller
         // echo "<pre>"; 
         // print_r($request->all()); exit;
         $user = User::findOrFail($id);
+        if ($roleProblem = $this->roleProblem($request->input('role_id'), $user)) {
+            return back()->withErrors(['role_id' => $roleProblem])->withInput();
+        }
+        $request->validate(self::uploadRules(), self::uploadMessages());
 
         DB::transaction(function () use ($request, $user) {
 
@@ -504,6 +483,11 @@ class UserController extends Controller
                 'salary_change_reason',
                 'manager_effective_from',
                 'manager_change_note',
+                // Never from this form: sign-in details and record keeping.
+                'password', 'email', 'remember_token', 'created_by', 'last_login', 'must_change_password',
+                // Worked out below from the CTC, PF and gender.
+                'current_ctc', 'monthly_basic', 'monthly_hra', 'special_allowance', 'conveyance_allowance',
+                'medical_reimbursement', 'professional_tax', 'pf_employer', 'pf_employee', 'net_deductions', 'net_salary',
             ]));
 
             // Full Name
@@ -542,15 +526,13 @@ class UserController extends Controller
             // PF status
             $user->pf_status = (int) $request->pf_status;
 
-            if ($user->pf_status == 1) {
-
-                $user->pf_employee = 1800;
-                $user->pf_employer = 1800;
-
-            } else {
-
-                $user->pf_employee = 0;
-                $user->pf_employer = 0;
+            // Salary structure from the CTC (same rules as the form), when CTC, PF or gender changes.
+            if ($user->isDirty('annual_ctc') || $user->isDirty('pf_status') || $user->isDirty('gender') || ! (float) $user->current_ctc) {
+                if ((float) $user->annual_ctc > 0) {
+                    foreach (\App\Support\SalaryBreakup::make((float) $user->annual_ctc, $user->pf_status === 1, $user->gender) as $field => $value) {
+                        $user->$field = $value;
+                    }
+                }
             }
 
             // 🔐 SAVE FIRST (important for wasChanged)
@@ -572,7 +554,7 @@ class UserController extends Controller
             /* =========================
             | SALARY HISTORY
             ========================= */
-            if ($user->wasChanged('annual_ctc')) {
+            if ($user->wasChanged('annual_ctc') || $user->wasChanged('pf_status')) {
                 // HR can say from when the new CTC applies and why (defaults: today, "Revision").
                 $salaryFrom = $request->input('salary_effective_from') ?: now()->toDateString();
                 $salaryReason = trim((string) $request->input('salary_change_reason')) ?: 'Revision';
@@ -640,13 +622,107 @@ class UserController extends Controller
         });
 
         return redirect()
-            ->route('users.index')
-            ->with('success', 'User updated successfully!');
+            ->route('users.show', $user->id)
+            ->with('success', e($user->name).' updated.');
+    }
+
+    /** Admin / Superadmin accounts can only be reset by an Admin or Superadmin. */
+    public static function canResetPasswordOf(User $user): bool
+    {
+        $high = [config('roles.SUPER_ADMIN'), config('roles.ADMIN')];
+
+        return isSuperAdmin() || isAdmin() || ! $user->hasAnyRole($high);
+    }
+
+    /** HR gives someone a new one-off starting password (shown once), e.g. when they forgot theirs and email doesn't work. */
+    public function resetPassword(User $user)
+    {
+        abort_if((int) $user->id === (int) auth()->id(), 403, 'Use Change password for your own account.');
+        abort_unless(self::canResetPasswordOf($user), 403, 'Only an Admin can reset an Admin\'s password.');
+
+        $temp = \App\Support\AccountAccess::temporaryPassword();
+        $user->password = \Hash::make($temp);
+        if (\Schema::hasColumn('users', 'must_change_password')) {
+            $user->must_change_password = true;
+        }
+        $user->setRememberToken(Str::random(60)); // signs them out of "remember me" devices
+        $user->save();
+
+        $note = '';
+        if (! \App\Support\AccountAccess::canSignIn($user)) {
+            $note = ' Note: their status is '.e($user->status).', so they still can\'t sign in until it is Active.';
+        }
+
+        return redirect()->route('users.show', $user->id)
+            ->with('success', 'New starting password created for '.e($user->name).'.'.$note)
+            ->with('temp_password', ['name' => $user->name, 'login' => $user->employee_code ?: $user->email, 'password' => $temp]);
+    }
+
+    /** Only Admin / Superadmin can give (or take away) the Admin and Superadmin roles, and nobody changes their own role. */
+    private function roleProblem($roleId, ?User $user = null): ?string
+    {
+        if (! $roleId) {
+            return null;
+        }
+        $role = Role::find((int) $roleId);
+        if (! $role) {
+            return 'Please choose a system role from the list.';
+        }
+        $me = auth()->user();
+        $isTop = isSuperAdmin() || isAdmin();
+        $high = [config('roles.SUPER_ADMIN'), config('roles.ADMIN')];
+        $current = $user ? $user->getRoleNames()->all() : [];
+        $changing = ! $user || ! in_array($role->name, $current, true) || count($current) > 1;
+
+        if ($user && $changing && (int) $user->id === (int) $me->id) {
+            return 'You can\'t change your own system role. Ask an Admin.';
+        }
+        if ($changing && ! $isTop && (in_array($role->name, $high, true) || array_intersect($current, $high))) {
+            return 'Only an Admin or Superadmin can give or remove the '.(in_array($role->name, $high, true) ? $role->name : implode(' / ', array_intersect($current, $high))).' role.';
+        }
+        if ($changing && $role->name === config('roles.SUPER_ADMIN') && ! isSuperAdmin()) {
+            return 'Only a Superadmin can make someone Superadmin.';
+        }
+
+        return null;
+    }
+
+    /** Files on the employee form: photos must be pictures, documents PDF / Word / pictures. */
+    public static function uploadRules(): array
+    {
+        $doc = 'nullable|file|mimes:pdf,doc,docx,jpg,jpeg,png,webp|max:10240';
+
+        return [
+            'photo' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120',
+            'offer_letter_file' => $doc,
+            'joining_letter_file' => $doc,
+            'previous_documents' => 'nullable|array|max:10',
+            'previous_documents.*' => $doc,
+        ];
+    }
+
+    public static function uploadMessages(): array
+    {
+        return [
+            'photo.image' => 'The photo must be a picture (JPG, PNG or WebP).',
+            'photo.mimes' => 'The photo must be a picture (JPG, PNG or WebP).',
+            'photo.max' => 'The photo must be under 5 MB.',
+            '*.mimes' => 'Documents must be PDF, Word or a picture.',
+            'previous_documents.*.mimes' => 'Documents must be PDF, Word or a picture.',
+            '*.max' => 'Each document must be under 10 MB.',
+        ];
     }
 
     public function destroy($id)
     {
-        User::where('id', $id)->delete();
+        $user = User::findOrFail($id);
+        if ((int) $user->id === (int) auth()->id()) {
+            return back()->with('error', 'You can\'t delete your own account.');
+        }
+        if (! self::canResetPasswordOf($user)) {
+            return back()->with('error', 'Only an Admin can delete an Admin or Superadmin.');
+        }
+        $user->delete(); // soft delete: bookings and history keep their names
         return redirect()->route('users.index')->with('success', 'User Deleted Successfully');
     }
 
@@ -663,27 +739,31 @@ class UserController extends Controller
 
         return view('users.account', compact('user'));
     }
+    /** KeyMe > My details: people keep their own contact, personal and emergency details up to date. */
     public function updateProfile(UserProfileRequest $request)
     {
         $user = auth()->user();
-        $user->name = $request->name;
-        $user->dob = $request->dob;
-        $user->gender = $request->gender;
-        $user->save();
-
-        if ($request->has('photo')) {
-            if ($user->photo && file_exists(storage_path('app/'.$user->photo))) {
-                unlink(storage_path('app/'.$user->photo));
-            }
-            $user->photo = uploadFile($request->file('photo'), config('uploadfilepath.USER_PROFILE_PHOTO'));
-            $user->save();
+        foreach (UserProfileRequest::SELF_FIELDS as $field) {
+            $value = $request->input($field);
+            $user->$field = is_string($value) ? (trim($value) === '' ? null : trim($value)) : $value;
+        }
+        if ($user->marital_status !== null) {
+            $user->marital_status = strtolower($user->marital_status);
         }
 
-        return redirect()->route('account')->with('success', 'Profile Updated Successfully');
+        if ($request->hasFile('photo')) {
+            $old = $user->photo;
+            $user->photo = $request->file('photo')->store('user_photos', 'public');
+            if ($old && $old !== $user->photo) {
+                Storage::disk('public')->delete($old);
+            }
+        }
+        $user->save();
+
+        return redirect()->route('account')->with('success', 'Your details are saved.');
     }
 
-    
-    public function show($id)
+        public function show($id)
     {
         // HR (user-view) can open anyone; everyone else only their own profile.
         $me = auth()->user();
@@ -721,14 +801,15 @@ class UserController extends Controller
             abort(404);
         }
 
-        // People who have left: no contact details, only a short note.
-        if (strcasecmp((string) $user->status, 'Exited') === 0) {
+        // People who have left (Exited, or Inactive after the exit steps): no contact details, only a short note.
+        if (strcasecmp(trim((string) $user->status), 'Active') !== 0) {
             return response()->view('users.card-inactive', compact('user'), 410);
         }
 
         $user->loadMissing(['designation', 'businessUnit', 'location']);
+        $slug = Str::slug($slug);
 
-        return view('users.card', compact('user'));
+        return view('users.card', compact('user', 'slug'));
     }
 
     /**
@@ -752,20 +833,28 @@ class UserController extends Controller
             return $exact;
         }
 
+        // Loose match only for a real-looking name (2+ words of 3+ letters) that fits exactly one person,
+        // so the card page can't be used to list staff by trying single letters.
+        if (count($words) < 2 || collect($words)->contains(fn ($w) => mb_strlen($w) < 3)) {
+            return null;
+        }
         $query = User::query();
         foreach ($words as $part) {
             $query->whereRaw("LOWER(CONCAT_WS(' ', first_name, middle_name, last_name)) LIKE ?", ["%{$part}%"]);
         }
+        $found = $activeFirst($query)->limit(2)->get();
 
-        return $activeFirst($query)->first();
+        return $found->count() === 1 ? $found->first() : null;
     }
 
-    public function downloadVcf($id)
+    /** Save-contact file, reached from the card (by the same name link, never by a user number). */
+    public function downloadVcf($slug)
     {
-        $user = User::with(['designation', 'businessUnit'])->findOrFail($id);
+        $user = $this->findCardUser((string) $slug);
 
         // No public contact file for people who have left.
-        abort_if(strcasecmp((string) $user->status, 'Exited') === 0, 404);
+        abort_if(! $user || strcasecmp(trim((string) $user->status), 'Active') !== 0, 404);
+        $user->loadMissing(['designation', 'businessUnit']);
 
         $esc = fn ($v) => str_replace(["\\", ',', ';', "\n"], ["\\\\", '\\,', '\\;', '\\n'], (string) $v);
         $first = trim((string) $user->first_name);

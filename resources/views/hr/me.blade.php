@@ -189,10 +189,11 @@
                     <div class="me-row"><span class="me-ic"><i class="bx bx-briefcase"></i></span><div class="bd"><div class="t">{{ $me->designation?->name ?? '—' }}</div><div class="m">{{ $me->department?->name ?? 'Department not set' }}{{ $me->location?->name ? ' · '.$me->location->name : '' }}</div></div></div>
                     <div class="me-row"><span class="me-ic"><i class="bx bx-calendar-check"></i></span><div class="bd"><div class="t">Joined {{ $me->joining_date ? F::date($me->joining_date) : '—' }}</div><div class="m">{{ $me->employee_code ? 'Employee code '.$me->employee_code : '' }}</div></div></div>
                     @if($gaps->count())
-                        <div class="mt-2" style="font-size:.82rem;color:var(--kp-muted)">Missing in your profile. Please share these with HR:</div>
+                        <div class="mt-2" style="font-size:.82rem;color:var(--kp-muted)">Missing in your profile. Add them in My details (bank account and PAN: send to HR):</div>
                         <div class="me-gaps">@foreach($gaps as $g)<span>{{ $g }}</span>@endforeach</div>
+                        <a href="{{ route('account') }}" class="btn btn-sm btn-outline-primary mt-2"><i class="bx bx-edit-alt"></i> Update my details</a>
                     @else
-                        <div class="mt-2"><span class="me-tag green">Profile complete</span></div>
+                        <div class="mt-2"><span class="me-tag green">Profile complete</span> <a href="{{ route('account') }}" class="small ms-2">My details</a></div>
                     @endif
             </div>
         </div>

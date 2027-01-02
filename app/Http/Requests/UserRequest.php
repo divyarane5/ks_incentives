@@ -28,8 +28,9 @@ class UserRequest extends FormRequest
 
         $rules = [
             // Basic Information
-            'first_name' => 'required|regex:/^[\pL\s\-]+$/u',
-            'last_name'  => 'required|regex:/^[\pL\s\-]+$/u',
+            'first_name' => ['required', "regex:/^[\pL\s.'\-]+$/u"],
+            'middle_name' => ['nullable', "regex:/^[\pL\s.'\-]+$/u"],
+            'last_name'  => ['required', "regex:/^[\pL\s.'\-]+$/u"],
             'employee_code' => 'required|unique:users,employee_code,' . $userId,
             'email' => 'nullable|email|unique:users,email,' . $userId,
             'official_email' => 'nullable|email|unique:users,official_email,' . $userId,
@@ -47,10 +48,7 @@ class UserRequest extends FormRequest
             'photo' => 'nullable|image',
         ];
 
-        // Password required only on create
-        if ($this->isMethod('post')) {
-            $rules['password'] = 'required|min:8';
-        }
+        // (New employees are added through UserController::store, which gives a one-off starting password.)
 
         return $rules;
     }
@@ -65,6 +63,9 @@ class UserRequest extends FormRequest
         return [
             'first_name.required' => 'The first name field is required.',
             'last_name.required' => 'The last name field is required.',
+            'first_name.regex' => 'First name can only have letters, spaces, dots, hyphens and apostrophes.',
+            'middle_name.regex' => 'Middle name can only have letters, spaces, dots, hyphens and apostrophes.',
+            'last_name.regex' => 'Last name can only have letters, spaces, dots, hyphens and apostrophes.',
             'employee_code.required' => 'The employee code field is required.',
             'employee_code.unique' => 'The employee code has already been taken.',
             'email.email' => 'The email must be a valid email address.',

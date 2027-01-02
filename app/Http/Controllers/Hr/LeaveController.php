@@ -203,8 +203,11 @@ class LeaveController extends Controller
         $todayAway = LeaveRequest::with(['user', 'type'])->where('status', 'approved')
             ->where('from_date', '<=', today()->toDateString())->where('to_date', '>=', today()->toDateString())->get();
         $types = LeaveType::active()->get();
+        // Carry forward: from the year before the one being viewed, once that year has ended.
+        $carryFrom = L::fy($start->copy()->subYear());
+        $carry = L::fyRange($carryFrom)[1]->lt(now()) ? L::carryForward($carryFrom) : null;
 
-        return view('hr.leave.hr', compact('fy', 'status', 'leaves', 'counts', 'people', 'person', 'balances', 'adjustments', 'todayAway', 'types'));
+        return view('hr.leave.hr', compact('fy', 'status', 'leaves', 'counts', 'people', 'person', 'balances', 'adjustments', 'todayAway', 'types', 'carry'));
     }
 
     public function adjust(Request $request)
@@ -221,6 +224,22 @@ class LeaveController extends Controller
         LeaveAdjustment::create($data + ['created_by' => $me->id]);
 
         return back()->with('success', 'Balance updated.');
+    }
+
+    /** Add last year's unused paid leave (up to the carry-forward limit) to everyone's new-year balance. */
+    public function carryForward(Request $request)
+    {
+        $me = $request->user();
+        abort_unless(L::isHr($me), 403);
+        $data = $request->validate(['from_fy' => ['required', 'regex:/^\d{4}-\d{2}$/']]);
+        abort_unless(L::fyRange($data['from_fy'])[1]->lt(now()), 422, 'That year has not ended yet.');
+
+        $res = \Illuminate\Support\Facades\DB::transaction(fn () => L::carryForward($data['from_fy'], true, $me->id));
+
+        return redirect()->route('leave.hr', ['fy' => $res['to'], 'status' => ''])
+            ->with('success', $res['people']
+                ? "Carried forward {$this->d($res['days'])} days for {$res['people']} people from FY {$res['from']} into FY {$res['to']}."
+                : "Nothing new to carry forward from FY {$res['from']}.");
     }
 
     public function setup(Request $request)
@@ -252,6 +271,9 @@ class LeaveController extends Controller
         $data['carry_forward_max'] = $data['carry_forward_max'] ?? 0;
         $data['sort'] = $data['sort'] ?? 0;
         $data['code'] = strtoupper($data['code']);
+        if (LeaveType::where('code', $data['code'])->when($type && $type->exists, fn ($q) => $q->where('id', '!=', $type->id))->exists()) {
+            return back()->withInput()->withErrors(['code' => "Another leave type already uses the code {$data['code']}."]);
+        }
         if (! $data['is_paid']) {
             $data['yearly_quota'] = 0;
         }

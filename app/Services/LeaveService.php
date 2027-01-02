@@ -264,6 +264,59 @@ class LeaveService
         return $rows;
     }
 
+    /** Note on carried-forward rows, also how a second run spots people already done. */
+    public static function carryNote(string $fromFy): string
+    {
+        return 'Carried forward from '.$fromFy;
+    }
+
+    /**
+     * Carry unused paid leave from one FY into the next, up to each type's "carry fwd max".
+     * Adds one adjustment per person and type in the new year; people already done are skipped.
+     * Returns ['people' => n, 'days' => total, 'rows' => [...]] (nothing saved when $save is false).
+     */
+    public static function carryForward(string $fromFy, bool $save = false, ?int $byUserId = null): array
+    {
+        [$fromStart] = self::fyRange($fromFy);
+        $toFy = self::fy($fromStart->copy()->addYear());
+        $types = LeaveType::where('is_paid', true)->where('carry_forward_max', '>', 0)->get();
+        $note = self::carryNote($fromFy);
+        $done = LeaveAdjustment::where('financial_year', $toFy)->where('note', $note)
+            ->get(['user_id', 'leave_type_id'])->map(fn ($a) => $a->user_id.'|'.$a->leave_type_id)->flip();
+
+        $rows = [];
+        if ($types->isNotEmpty()) {
+            foreach (User::where('status', 'Active')->orderBy('name')->get() as $user) {
+                foreach (self::balances($user, $fromFy) as $b) {
+                    $type = $types->firstWhere('id', $b['type']->id);
+                    if (! $type || isset($done[$user->id.'|'.$type->id])) {
+                        continue;
+                    }
+                    // Unused at year end: quota + adjustments - approved (pending requests don't count as used).
+                    $unused = $b['quota'] + $b['adjusted'] - $b['used'];
+                    $carry = floor(min(max($unused, 0), (float) $type->carry_forward_max) * 2) / 2;
+                    if ($carry <= 0) {
+                        continue;
+                    }
+                    $rows[] = ['user' => $user, 'type' => $type, 'days' => $carry];
+                    if ($save) {
+                        LeaveAdjustment::create([
+                            'user_id' => $user->id, 'leave_type_id' => $type->id, 'financial_year' => $toFy,
+                            'days' => $carry, 'note' => $note, 'created_by' => $byUserId,
+                        ]);
+                    }
+                }
+            }
+        }
+
+        return [
+            'from' => $fromFy, 'to' => $toFy, 'rows' => $rows,
+            'people' => collect($rows)->pluck('user.id')->unique()->count(),
+            'days' => collect($rows)->sum('days'),
+            'already' => $done->count(),
+        ];
+    }
+
     /** Approved unpaid-leave days per month for the salary page: ["2026-5" => 2.0, ...]. */
     public static function unpaidDaysByMonth(User $user, string $fy): array
     {

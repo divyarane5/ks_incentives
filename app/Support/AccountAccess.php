@@ -20,9 +20,30 @@ class AccountAccess
         return $user && strcasecmp(trim((string) $user->status), 'Active') === 0;
     }
 
+    /** Still on a starting password: the old shared Welcome@123, or a one-off password from HR. */
     public static function usesDefaultPassword(User $user): bool
     {
+        if (! empty($user->must_change_password)) {
+            return true;
+        }
+
         return $user->password && Hash::check(self::DEFAULT_PASSWORD, $user->password);
+    }
+
+    /** A one-off starting password HR can read out or send, e.g. "Kite-4827-Moon". Easy to type on a phone. */
+    public static function temporaryPassword(): string
+    {
+        $words = ['Kite', 'Moon', 'Star', 'Lake', 'Rose', 'Palm', 'Tiger', 'River', 'Cloud', 'Mango', 'Pearl', 'Lotus', 'Cedar', 'Maple', 'Coral', 'Amber'];
+
+        return $words[random_int(0, count($words) - 1)].'-'.random_int(1000, 9999).'-'.$words[random_int(0, count($words) - 1)];
+    }
+
+    /** Someone picked their own password: no longer on a starting one. */
+    public static function clearMustChange(User $user): void
+    {
+        if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'must_change_password')) {
+            $user->must_change_password = false;
+        }
     }
 
     /** Message shown to someone who is not Active. */
