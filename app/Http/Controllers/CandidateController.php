@@ -140,9 +140,7 @@ class CandidateController extends Controller
     {
         try {
             $candidate = Candidate::findOrFail($id);
-            $encodedId = base64_encode($id);
-            $url = route('joining_form.create', $encodedId);
-            $candidate->url = $url;
+            $candidate->url = JoiningFormController::linkFor($candidate);
             Mail::to($candidate->email)->send(new JoiningFormMail(['candidate' => $candidate]));
             unset($candidate->url);
             if ($candidate->status == "ready") {
@@ -158,6 +156,7 @@ class CandidateController extends Controller
 
     public function changeStatus($id, $status)
     {
+        abort_unless(array_key_exists($status, config('constants.CANDIDATE_STATUS')), 404);
         $candidate = Candidate::findOrFail($id);
         $candidate->status = $status;
         $candidate->save();

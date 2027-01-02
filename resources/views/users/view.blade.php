@@ -43,6 +43,22 @@
 @include('users.partials.people-styles')
 
 <div class="container-xxl flex-grow-1 container-p-y kp">
+    @if($tp = session('temp_password'))
+        <div class="kp-panel kp-temp-pw" style="border:2px solid var(--kp-gold);margin-bottom:14px">
+            <div class="kp-panel-b">
+                <div style="font-weight:700;margin-bottom:6px"><i class="bx bx-key"></i> Starting password for {{ $tp['name'] }}</div>
+                <div style="font-size:.9rem;margin-bottom:8px">Sign in with <b>{{ $tp['login'] }}</b> and this password. It is shown only once: copy it now and send it to them. They must choose their own password after signing in.</div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    <code id="kpTempPw" style="font-size:1.2rem;padding:6px 10px;background:#f6f3e6;border-radius:6px">{{ $tp['password'] }}</code>
+                    <button type="button" class="btn btn-sm btn-kp" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('kpTempPw').textContent).then(()=>{this.textContent='Copied'})"><i class="bx bx-copy"></i> Copy</button>
+                    @php $tpPhone = F::intlPhone($user->personal_contact ?: $user->official_contact); @endphp
+                    @if($tpPhone)
+                        <a class="btn btn-sm btn-kp-ghost" target="_blank" rel="noopener" href="https://wa.me/{{ $tpPhone }}?text={{ rawurlencode('Your RealtySuite sign-in: '.url('/login').' | User: '.$tp['login'].' | Starting password: '.$tp['password'].' (you will be asked to change it)') }}"><i class="bx bxl-whatsapp"></i> Send on WhatsApp</a>
+                    @endif
+                </div>
+            </div>
+        </div>
+    @endif
     <div class="kp-crumb">
         <a href="{{ route('users.index') }}">KeyPeople</a> <i class="bx bx-chevron-right"></i>
         <a href="{{ route('users.index') }}">Employees</a> <i class="bx bx-chevron-right"></i>
@@ -86,6 +102,13 @@
             @endif
             @if($me && $me->can('user-salary-view'))
                 <a href="{{ route('users.salary.index', $user->id) }}" class="btn btn-kp-ghost btn-sm"><i class="bx bx-rupee"></i> Monthly salary</a>
+            @endif
+            @if($canEdit && ! $isSelf && \App\Http\Controllers\UserController::canResetPasswordOf($user))
+                <form method="POST" action="{{ route('users.reset-password', $user->id) }}" class="d-inline"
+                      onsubmit="return confirm('Give {{ e(addslashes($user->first_name ?: $user->name)) }} a new starting password? Their current password stops working.')">
+                    @csrf
+                    <button type="submit" class="btn btn-kp-ghost btn-sm"><i class="bx bx-key"></i> Reset password</button>
+                </form>
             @endif
         </div>
     </section>

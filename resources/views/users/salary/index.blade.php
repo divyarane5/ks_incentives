@@ -90,6 +90,9 @@
         <div class="kp-fact"><div class="l">Loss of pay</div><div class="v kp-money" id="sum-lop">—</div><div class="s">Standard take-home {{ F::inr($netSalary) ?? '—' }}</div></div>
     </div>
 
+    @if($errors->any())
+        <div class="alert alert-danger">Not saved: {{ collect($errors->all())->unique()->implode(' ') }}</div>
+    @endif
     <form method="POST" action="{{ route('users.salary.store', $user->id) }}" id="salaryForm">
         @csrf
         <input type="hidden" name="financial_year" value="{{ $fy }}">

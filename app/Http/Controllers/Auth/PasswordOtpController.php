@@ -123,6 +123,7 @@ class PasswordOtpController extends Controller
         RateLimiter::clear($this->sendKey($user));
 
         $user->password = Hash::make($request->new_password);
+        \App\Support\AccountAccess::clearMustChange($user);
         $user->setRememberToken(\Illuminate\Support\Str::random(60)); // ends "remember me" on other devices
         $user->save();
 

@@ -64,6 +64,31 @@
                 </div>
             </div>
 
+            @if($carry)
+            <div class="kp-panel">
+                <div class="kp-panel-h"><h2><i class="bx bx-transfer"></i>Carry forward</h2><span class="kp-note">FY {{ $carry['from'] }} → {{ $carry['to'] }}</span></div>
+                <div class="kp-panel-b" style="padding:14px">
+                    @if($carry['people'])
+                        <div class="mb-2" style="font-size:.9rem">{{ $carry['people'] }} {{ \Illuminate\Support\Str::plural('person', $carry['people']) }} can carry {{ $d($carry['days']) }} unused days of paid leave into FY {{ $carry['to'] }} (up to each type's limit).</div>
+                        <details class="mb-2"><summary style="cursor:pointer;font-size:.85rem">See who</summary>
+                            <ul class="kp-list mt-2" style="max-height:220px;overflow:auto">
+                                @foreach($carry['rows'] as $r)
+                                    <li><div class="bd"><div class="t">{{ $r['user']->name }}</div><div class="m">+{{ $d($r['days']) }} {{ $r['type']->name }}</div></div></li>
+                                @endforeach
+                            </ul>
+                        </details>
+                        <form method="POST" action="{{ route('leave.carry') }}" onsubmit="return confirm('Add these carried-forward days to FY {{ $carry['to'] }} balances?')">
+                            @csrf
+                            <input type="hidden" name="from_fy" value="{{ $carry['from'] }}">
+                            <button class="btn btn-primary w-100"><i class="bx bx-transfer"></i> Carry forward now</button>
+                        </form>
+                    @else
+                        <div class="kp-empty" style="padding:6px 0">{{ $carry['already'] ? 'Done: balances from FY '.$carry['from'].' are already carried forward.' : 'No unused paid leave to carry forward from FY '.$carry['from'].'.' }}</div>
+                    @endif
+                </div>
+            </div>
+            @endif
+
             <div class="kp-panel">
                 <div class="kp-panel-h"><h2><i class="bx bx-user-check"></i>One person's balance</h2></div>
                 <div class="kp-panel-b" style="padding:14px">

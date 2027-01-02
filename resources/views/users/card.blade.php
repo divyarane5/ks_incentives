@@ -15,7 +15,7 @@
         $website = 'https://'.$website;
     }
     $cardUrl = url()->current();
-    $vcfUrl = route('user.vcf', $user->id);
+    $vcfUrl = route('user.vcf', $slug ?? \Illuminate\Support\Str::slug(trim($user->first_name.' '.$user->last_name)));
     $shareText = "Here is my digital visiting card: tap to call, WhatsApp or save my number.\n\n".$cardUrl;
     $mapUrl = 'https://maps.app.goo.gl/8Vv9PSdNqZWvZ4RK8';
     $isRealEstate = Str::contains($buName, ['Real', 'Estate']);

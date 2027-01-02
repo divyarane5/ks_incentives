@@ -45,6 +45,7 @@ class JoiningFormRequest extends FormRequest
             'branch_name' => 'required',
             'account_number' => 'required',
             'ifsc' => 'required',
+            'photo' => 'nullable|image|max:5120',
         ];
     }
 }
