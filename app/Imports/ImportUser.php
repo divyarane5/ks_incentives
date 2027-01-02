@@ -180,20 +180,20 @@ class ImportUser implements ToCollection
                     ];
                 }
 
-                // ✅ Role
+                // ✅ Role: only roles that already exist; Admin / Superadmin are never given by an upload.
                 if (!empty($row['role'])) {
-                    $roleName = trim($row['role']);
-                    if (in_array(strtolower($roleName), array_map('strtolower', [config('roles.SUPER_ADMIN'), config('roles.ADMIN')]), true)
-                        && ! (isSuperAdmin() || isAdmin())) {
-                        $this->errors[] = "Row ".($index + 1)." ({$row['employee_code']}): only an Admin can give the {$roleName} role; role not changed.";
-                        $roleName = null;
+                    $roleName = trim(preg_replace('/\s+/', ' ', $row['role']));
+                    $who = "Row ".($index + 1)." ({$row['employee_code']})";
+                    $role = $this->findRole($roleName);
+                    if (! $role) {
+                        $this->errors[] = "{$who}: role \"{$roleName}\" doesn't exist in RealtySuite; role not set. Pick one on their profile.";
+                    } elseif (in_array(strtolower($role->name), array_map('strtolower', [config('roles.SUPER_ADMIN'), config('roles.ADMIN'), 'Super Admin']), true)) {
+                        $this->errors[] = "{$who}: the sheet says {$roleName}. Admin access is never given by an upload; set it by hand on their profile if it's right.";
+                    } elseif (! $user->hasRole($role->name) || (int) $user->role_id !== (int) $role->id) {
+                        $user->syncRoles([$role]);
+                        $user->role_id = $role->id;
+                        $user->save();
                     }
-                }
-                if (!empty($row['role']) && $roleName) {
-                    $role = Role::where('name', $roleName)->where('guard_name', 'web')->first() ?? Role::create(['name' => $roleName, 'guard_name' => 'web']);
-                    $user->syncRoles([$role]);
-                    $user->role_id = $role->id;
-                    $user->save();
                 }
 
                 // ✅ Manager mapping
@@ -289,6 +289,15 @@ class ImportUser implements ToCollection
         }));
     }
 
+    /** An existing web role by name, ignoring case, dots and spaces ("Sr. TL" = "Sr TL"). Never creates one. */
+    private function findRole(string $name): ?Role
+    {
+        $key = fn ($v) => preg_replace('/[^a-z0-9]/', '', strtolower((string) $v));
+        $want = $key($name);
+        if ($want === '') return null;
+        return Role::where('guard_name', 'web')->get()->first(fn ($r) => $key($r->name) === $want);
+    }
+
     /** Find a master entry by name (any case) or add it; an empty cell gives null. */
     private function master(string $class, $value)
     {
@@ -326,7 +335,7 @@ class ImportUser implements ToCollection
     }
     private function splitEmergency($text)
     {
-        $parts = explode('-', $text);
+        $parts = array_map('trim', explode('-', (string) $text));
         return [
             'relation' => $parts[0] ?? null,
             'name' => $parts[1] ?? null,
