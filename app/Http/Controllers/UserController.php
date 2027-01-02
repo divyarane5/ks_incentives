@@ -651,12 +651,19 @@ class UserController extends Controller
             ========================= */
             if ($user->wasChanged('reporting_manager_id')) {
                 // HR can say from which date the new manager applies (defaults to today).
-                \App\Models\EmployeeReportingManagerHistory::record(
-                    $user,
-                    $user->reporting_manager_id ? (int) $user->reporting_manager_id : null,
-                    $request->input('manager_effective_from') ?: now(),
-                    $request->input('manager_change_note')
-                );
+                // Going through the timeline keeps it free of gaps and overlaps, even when back-dated.
+                $from = $request->input('manager_effective_from') ?: now()->toDateString();
+                $problems = $user->reporting_manager_id
+                    ? \App\Services\ManagerHistoryService::move($user, (int) $user->reporting_manager_id, $from, $request->input('manager_change_note'), auth()->id())
+                    : ['no manager'];
+                if ($problems) {
+                    \App\Models\EmployeeReportingManagerHistory::record(
+                        $user,
+                        $user->reporting_manager_id ? (int) $user->reporting_manager_id : null,
+                        $from,
+                        $request->input('manager_change_note')
+                    );
+                }
             }
 
 
